@@ -16,6 +16,7 @@ import yaml
 STANDARD_NAMES = [
     "start_A", "start_B", "port_A", "port_B",
     "approach_start_A", "approach_start_B", "approach_port_A", "approach_port_B",
+    "entry_A", "entry_B",  # plug tip ~2 mm inside the opening: switches the insert step to the tap search
     "home",
 ]
 NAME_RE = re.compile(r"^[A-Za-z0-9_\-]{1,40}$")

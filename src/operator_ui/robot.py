@@ -401,9 +401,10 @@ class RobotService:
         def run():
             try:
                 res = self._guarded(fn, step) if motion and step else fn()
-                self.last_result = {"text": f"{label}: done", "time": time.time()}
+                peak = f"done, peak force {self.guard.peak:.0f} N" if motion and step else "done"
+                self.last_result = {"text": f"{label}: {peak}", "time": time.time()}
                 self.last_error = None
-                self.log(who, label, "done", str(res)[:200])
+                self.log(who, label, peak, str(res)[:200])
             except Exception as e:  # noqa: BLE001
                 stopped_by_user = "stopped" in str(e).lower()
                 if motion and not stopped_by_user:

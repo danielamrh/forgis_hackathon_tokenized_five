@@ -168,6 +168,14 @@ class FakeCell:
         pose = list(pose)
         self.contact_n = 0.0
         for h in self.holes:
+            inside = self.tcp_pose[2] < h["surface_z"] - 0.0018 and math.dist(self.tcp_pose[:2], (h["x"], h["y"])) < 0.002
+            if inside and pose[2] < h["surface_z"] - 0.0018:  # the port holds the plug: it only gives a little sideways
+                if "detent_z" in h:
+                    if math.dist(pose[:2], self.tcp_pose[:2]) > 0.0005:
+                        h["freed"] = True  # a wiggle gets it past the detent
+                    if pose[2] < h["detent_z"] and not h.get("freed"):
+                        pose[2], self.contact_n = h["detent_z"], 45.0
+                return pose
             d_xy = math.dist(pose[:2], (h["x"], h["y"]))
             if d_xy < 0.015 and d_xy > h["tol"] and pose[2] < h["surface_z"]:
                 penetration = min(h["surface_z"] - pose[2], 0.0015)  # 1.5 mm compliance, then it jams
@@ -328,7 +336,7 @@ def seed_demo(cell: "FakeCell", poses, by: str = "mock") -> list[str]:
     """Mock only: teach a full set of poses and add two ports, so a full run can be shown without the robot.
 
     Port A's hole is 0.6 mm off the taught pose: the first insert jams, the spiral search finds it (a recovery
-    the demo can show). Port B is exactly where it was taught.
+    the demo can show). Port B: see below.
     """
     down = [1.0, 0.0, 0.0, 0.0]
     layout = {
@@ -341,8 +349,11 @@ def seed_demo(cell: "FakeCell", poses, by: str = "mock") -> list[str]:
     for name, xyz in layout.items():
         tcp = list(xyz) + down
         poses.save(name, cell._joints_from_tcp(tcp), tcp, by)
+    # end B shows the tap search: the hole is 0.85 mm off and the plug sticks once on its way in
+    b = list(layout["port_B"][:2]) + [0.128] + down
+    poses.save("entry_B", cell._joints_from_tcp(b), b, by)
     cell.holes = [
         {"x": 0.40 + 0.0006, "y": -0.10, "surface_z": 0.130, "tol": 0.00035},
-        {"x": 0.40, "y": 0.00, "surface_z": 0.130, "tol": 0.00035},
+        {"x": 0.40 + 0.0006, "y": 0.0006, "surface_z": 0.130, "tol": 0.00035, "detent_z": 0.1225},
     ]
-    return list(layout)
+    return [*layout, "entry_B"]

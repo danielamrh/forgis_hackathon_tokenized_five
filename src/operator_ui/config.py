@@ -53,7 +53,9 @@ class Limits:
     # "default" = jog and gripper, "transfer" also covers "go to pose". See force_guard.py.
     force_stop_n: dict = field(default_factory=lambda: {
         "default": 30.0, "grasp": 30.0, "extract": 40.0, "transfer": 40.0, "align": 30.0, "insert": 15.0,
-        "verify": 40.0})
+        "verify": 40.0,
+        # tap search (tap_search.py). "tap" and "push" are measured at standstill, "move" while moving (noisy)
+        "insert tap": 15.0, "insert push": 40.0, "insert move": 60.0})
 
     @classmethod
     def load(cls) -> "Limits":

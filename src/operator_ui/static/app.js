@@ -194,7 +194,8 @@ function renderCell() {
 
 // Contact force against the limit of the current step. The backend stops the arm; this only shows it.
 const FORCE_WORD = { green: "OK", yellow: "Careful", red: "Over the limit", none: "No force data" };
-const FORCE_STEP = { default: "jog / gripper", transfer: "transfer / go to pose" };
+const FORCE_STEP = { default: "jog / gripper", transfer: "transfer / go to pose",
+                     "insert tap": "insert: tap (standing still)", "insert push": "insert: push (standing still)", "insert move": "insert: while moving" };
 function renderForce() {
   const g = S.force_guard;
   if (!g) return;
@@ -233,7 +234,7 @@ function renderTeach() {
 
   // pose name dropdown: standard names first, ✓ when taught
   const taught = new Set((S.poses || []).map((p) => p.name));
-  const std = ["start_A", "start_B", "port_A", "port_B", "approach_start_A", "approach_start_B", "approach_port_A", "approach_port_B", "home"];
+  const std = ["start_A", "start_B", "port_A", "port_B", "approach_start_A", "approach_start_B", "approach_port_A", "approach_port_B", "entry_A", "entry_B", "home"];
   const sel = $("pose-name");
   const optHtml = std.map((n) => `<option value="${n}">${taught.has(n) ? "✓ " : ""}${n}</option>`).join("");
   if (sel.dataset.html !== optHtml) { const v = sel.value; sel.innerHTML = optHtml; sel.dataset.html = optHtml; if (v) sel.value = v; }

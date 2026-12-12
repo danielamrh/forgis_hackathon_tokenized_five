@@ -27,7 +27,7 @@ TRIP_SAMPLES = 3
 FREE_N = 5.0             # below this a skill step may take a new zero by itself
 ESCAPE_MARGIN_N = 5.0    # a motion that STARTS above the limit may go on unless it adds this much: needed to back out
 PERIOD_S = 0.04
-MIN_LIMIT_N, MAX_LIMIT_N = 5.0, 60.0
+MIN_LIMIT_N, MAX_LIMIT_N = 5.0, 100.0
 
 
 class ForceGuard:
@@ -45,6 +45,7 @@ class ForceGuard:
         self.last_trip: dict | None = None  # for the display
         self.trips = 0
         self._start_contact = 0.0
+        self.peak = 0.0                     # highest contact of the current motion or step
         self._over: list[float] = []
         self._path: list[list[float]] = []
         self._running = True
@@ -78,6 +79,7 @@ class ForceGuard:
             self.contact = math.dist(f, self.zero)
             if not self.armed or self.trip:
                 return
+            self.peak = max(self.peak, self.contact)
             pose = st.get("tcp_pose")
             if pose and (not self._path or math.dist(pose[:3], self._path[-1][:3]) > 0.0002):
                 self._path.append(list(pose))
@@ -136,6 +138,7 @@ class ForceGuard:
             self.trip = None
             self._over = []
             self._start_contact = self.contact or 0.0
+            self.peak = self._start_contact
             if new_path:
                 self._path = []
             self.armed = True

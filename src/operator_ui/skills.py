@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from cell_api import CellError
 
 from .force_guard import ForceGuard
+from .tap_search import TapSearch
 
 STEPS = ["locate", "grasp", "extract", "transfer", "align", "insert", "verify"]
 
@@ -209,6 +210,12 @@ def perpendicular_offset(approach, target, attempt: int, step_mm: float) -> list
     i, j = spiral_offset(attempt, step_mm)
     if i == 0 and j == 0:
         return [0.0, 0.0, 0.0]
+    u, w = perpendicular_axes(approach, target)
+    return [i * u[k] + j * w[k] for k in range(3)]
+
+
+def perpendicular_axes(approach, target) -> tuple[list[float], list[float]]:
+    """Two unit vectors across the line approach→target."""
     a = [t - s for s, t in zip(approach[:3], target[:3])]
     n = math.sqrt(sum(v * v for v in a)) or 1.0
     a = [v / n for v in a]
@@ -221,7 +228,7 @@ def perpendicular_offset(approach, target, attempt: int, step_mm: float) -> list
     w = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]]
     if a[2] < 0 and abs(a[2]) > 0.9:  # vertical, pushing down: keep w = +y so offsets read as plain x / y
         w = [-v for v in w]
-    return [i * u[k] + j * w[k] for k in range(3)]
+    return u, w
 
 
 def insert_waypoints(approach, target, step_mm: float) -> list[list[float]]:
@@ -242,10 +249,18 @@ def step_insert(ctx: SkillContext, end: str):
 
     Works along ANY axis: the line from approach_port_X to port_X is the insertion direction (vertical for
     the SC adapter, tilted/horizontal for the SFP cage). Teach approach_port_X ON that axis.
-    Retry k shifts both poses perpendicular to the axis along a square spiral (spiral search, PDF step 6).
+    With a taught entry_X pose the tap search (tap_search.py) is used instead. Without it:
+    retry k shifts both poses perpendicular to the axis along a square spiral (spiral search, PDF step 6).
     """
     approach = list(ctx.pose(f"approach_port_{end}")["tcp_pose"])
     target = list(ctx.pose(f"port_{end}")["tcp_pose"])
+    if ctx.robot.poses.get(f"entry_{end}"):
+        entry = ctx.pose(f"entry_{end}")["tcp_pose"]
+        if math.dist(entry[:3], target[:3]) < 0.004:
+            raise StepFailed(f"entry_{end} and port_{end} are less than 4 mm apart: teach them again", False)
+        ctx.move_l(approach)
+        TapSearch(ctx, entry, target, perpendicular_axes(entry, target), ForceLimit).run()
+        return
     off = perpendicular_offset(approach, target, ctx.spiral, ctx.p.spiral_step_mm)
     for p in (approach, target):
         for k in range(3):
