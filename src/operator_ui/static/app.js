@@ -59,8 +59,10 @@ function pushHistory() {
 }
 
 // Why motion is not allowed right now (null = allowed). One line, plain words.
+const READ_ONLY = "Monitor mode: read-only (restart without --monitor to control).";
 function motionBlock({ needReady = true } = {}) {
   if (!wsOk || !S) return "UI backend not connected.";
+  if (S.read_only) return READ_ONLY;
   if (!S.lock.you_are_driver) return S.lock.driver_name ? `View only: ${S.lock.driver_name} is driving.` : "Take control first.";
   const code = S.status.code;
   if (code === "disconnected") return "No connection to the cell.";
@@ -73,6 +75,7 @@ function motionBlock({ needReady = true } = {}) {
 }
 function driverBlock() {
   if (!wsOk || !S) return "UI backend not connected.";
+  if (S.read_only) return READ_ONLY;
   if (!S.lock.you_are_driver) return S.lock.driver_name ? `View only: ${S.lock.driver_name} is driving.` : "Take control first.";
   return null;
 }
@@ -116,6 +119,7 @@ function renderTop() {
   $("f-mode").textContent = S.mode || "–";
   $("f-enabled").textContent = S.connected ? (S.enabled ? "on" : "off") : "–";
   $("f-mock").classList.toggle("hidden", !S.mock);
+  $("f-monitor").classList.toggle("hidden", !S.read_only);
   $$(".mock-panel").forEach((p) => p.classList.toggle("hidden", !S.mock));
   $("f-try").classList.toggle("hidden", !S.try);
   if (S.try) $("f-try").textContent = `TRY ${S.try.elapsed_s.toFixed(0)} s`;
@@ -124,14 +128,18 @@ function renderTop() {
   $("next").textContent = nxt || (st.code === "ready" ? "—" : st.next);
 
   const L = S.lock;
-  $("driver-text").textContent = L.you_are_driver ? `You are driving (${myName})`
+  $("driver-text").textContent = S.read_only ? "Watching only · no commands"
+    : L.you_are_driver ? `You are driving (${myName})`
     : L.driver_name ? `View only · ${L.driver_name} is driving` : "No driver · view only";
-  $("btn-take").classList.toggle("hidden", L.you_are_driver);
+  $("btn-take").classList.toggle("hidden", L.you_are_driver || S.read_only);
   $("btn-take").textContent = L.driver_name ? "Take over…" : "Take control";
   $("btn-release").classList.toggle("hidden", !L.you_are_driver);
 
   $("banner").className = `banner ${st.level}`;  // always shown: no layout jump
-  $("banner-text").textContent = `${st.text} → ${st.next}`;
+  $("banner-text").textContent = !S.read_only ? `${st.text} → ${st.next}`
+    : ["red", "amber"].includes(st.level) ? `${st.text} (monitor mode: handle this at the cell or in the control UI)`
+    : `${st.text} · watching only: this UI sends no commands (STOP still works)`;
+  if (S.read_only) $("status-next").textContent = "Monitor mode · read-only";
   const drv = L.you_are_driver;
   $("banner-recover").classList.toggle("hidden", !(drv && (st.code === "estop" || st.code === "protective_stop")));
   $("banner-enable").classList.toggle("hidden", !(drv && st.code === "disabled"));

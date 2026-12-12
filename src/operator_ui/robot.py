@@ -239,6 +239,7 @@ class RobotService:
         return {
             "t": time.time(),
             "mock": self.s.mock,
+            "read_only": self.s.read_only,
             "connected": self._connected,
             "conn_error": self._conn_error,
             "age_s": self.data_age(),
@@ -325,8 +326,15 @@ class RobotService:
         if need_ready and code == "freedrive":
             raise Refused("Freedrive is on: turn it off first.")
 
+    READ_ONLY_MSG = "Monitor mode: read-only. Restart without --monitor to control the robot."
+
+    def _deny_if_read_only(self) -> None:
+        if self.s.read_only:
+            raise Refused(self.READ_ONLY_MSG)
+
     def _submit(self, who: str, label: str, fn, motion: bool = True) -> None:
         """Run fn on the single motion worker. Returns at once; result/error land in status."""
+        self._deny_if_read_only()  # the real guard: nothing reaches the cell in monitor mode
         with self._busy_lock:
             if self._busy:
                 raise Refused(f"Robot is busy: {self._busy}.")
@@ -495,6 +503,7 @@ class RobotService:
 
     # ------------------------------------------------------------------ recording + teleop
     def _quick(self, who: str, label: str, fn):
+        self._deny_if_read_only()
         if not self._connected:
             raise Refused("No connection to the cell.")
         try:

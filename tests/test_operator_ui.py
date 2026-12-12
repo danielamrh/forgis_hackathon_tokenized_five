@@ -376,3 +376,34 @@ def test_trace_notes_attach_to_their_step(env):
     locate = next(p for p in s["skill"]["plan"] if p["step"] == "locate")
     assert "spiral" in insert_a["note"] or "force limit" in insert_a["note"]
     assert "taught poses" in locate["note"]
+
+
+# ----------------------------------------------------------------------------- monitor mode
+
+def test_monitor_mode_sends_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.operator_ui.config.LIMITS_FILE", tmp_path / "limits.json")
+    monkeypatch.setattr("src.operator_ui.robot.LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr("src.operator_ui.robot.poses_file", lambda mock: tmp_path / "p.yaml")
+    monkeypatch.setattr("src.operator_ui.robot.tries_file", lambda mock: tmp_path / "t.csv")
+    cell = FakeCell()
+    cell.mode = "ready"
+    c = TestClient(create_app(Settings(mock=True, read_only=True, limits=Limits()), cell))
+    wait(lambda: c.get("/api/status").json()["connected"])
+    assert c.get("/api/status").json()["read_only"] is True
+    body = {"client": "A", "name": "Dai-Thang"}
+    assert c.post("/api/control/take", json=body).status_code == 403
+    for path, extra in [("/api/jog", {"axis": "x", "step": 1}), ("/api/enable", {"on": True}),
+                        ("/api/gripper", {"action": "open"}), ("/api/freedrive", {"on": True}),
+                        ("/api/skills/run", {"kind": "full"}), ("/api/record/start", {"task": "x"}),
+                        ("/api/jog/start", {}), ("/api/poses/save", {"name": "home"}),
+                        ("/api/zfloor", {"action": "set"}), ("/api/recover", {})]:
+        r = c.post(path, json={**body, **extra})
+        assert r.status_code == 403 and r.json()["code"] == "read_only", path
+    # the robot service refuses too, even if an endpoint forgot the check
+    from src.operator_ui.robot import Refused
+    with pytest.raises(Refused):
+        c.app.state.robot.jog("x", "x", 1)
+    commands = [x for x in cell.calls if x != "stop"]
+    assert commands == [], commands                      # only reads reached the cell
+    assert c.post("/api/stop", json=body).status_code == 200   # STOP stays available
+    wait(lambda: c.get("/api/camera/cam1.jpg").status_code == 200)

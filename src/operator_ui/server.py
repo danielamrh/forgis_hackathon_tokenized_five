@@ -49,6 +49,8 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
 
     def driver_action(body: dict, fn, need_ack: bool = False):
         cid, name = who(body)
+        if settings.read_only:
+            return err(403, robot.READ_ONLY_MSG, "read_only")
         if not lock.is_driver(cid):
             d = lock.driver_name
             return err(403, f"View only: {d} is driving." if d else "Take control first.", "not_driver")
@@ -117,6 +119,8 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         name = str(body.get("name") or "operator")[:30]
         if not cid:
             return err(400, "Missing client id.")
+        if settings.read_only:
+            return err(403, robot.READ_ONLY_MSG, "read_only")
         ok, text = lock.take(cid, name, bool(body.get("force")))
         if not ok:
             return err(409, text, "locked")
@@ -217,6 +221,8 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
 
     @app.post("/api/jog/stop")
     def jog_stop(body: dict = Body(...)):
+        if settings.read_only:
+            return err(403, robot.READ_ONLY_MSG, "read_only")
         # like STOP, stopping teleop is allowed for everyone
         _, name = who(body)
         try:

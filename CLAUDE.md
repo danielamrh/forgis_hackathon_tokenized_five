@@ -36,5 +36,6 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
 ## Commands
 - UI (mock): `python -m src.operator_ui --mock` → http://localhost:8000 (mock panel: "Seed demo poses + ports";
   `CELL_MOCK_TIME_SCALE=0.3` makes mock motions faster)
-- UI (real robot): `python -m src.operator_ui`
+- UI (real robot, read-only monitor): `python -m src.operator_ui --monitor` (server refuses every command except STOP)
+- UI (real robot, full control): `python -m src.operator_ui`
 - Tests: `python -m pytest tests -q`

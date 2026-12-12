@@ -67,6 +67,7 @@ class Limits:
 @dataclass
 class Settings:
     mock: bool = False
+    read_only: bool = False   # monitor mode: watch the robot, never send a command (except STOP)
     address: str = ""
     token: str = ""
     cameras: list[str] = field(default_factory=lambda: ["cam1", "cam3"])
@@ -80,6 +81,7 @@ class Settings:
         load_dotenv()
         s = cls(
             mock=_flag("CELL_MOCK"),
+            read_only=_flag("CELL_READONLY"),
             address=os.environ.get("CELL_ADDRESS", ""),
             token=os.environ.get("CELL_TOKEN", ""),
         )

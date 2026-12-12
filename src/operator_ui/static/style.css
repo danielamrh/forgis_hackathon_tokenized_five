@@ -264,3 +264,5 @@ body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
 .demo-trace .trace-block { margin-top: 0; }
 .demo-trace .badge { font-size: 10px; }
 .demo-grid .cam-body { max-height: calc(100vh - 520px); min-height: 200px; }
+
+.monitor-badge { background: #0e7490; color: #fff; padding: 2px 8px; border-radius: 4px; font-weight: 700; }

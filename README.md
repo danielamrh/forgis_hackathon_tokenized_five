@@ -50,7 +50,8 @@ Local web UI to start, stop and monitor the cell. Tabs: **Cell** (status, camera
 ```bash
 pip install -r requirements.txt
 python -m src.operator_ui --mock     # without the robot (fake cell)
-python -m src.operator_ui            # real robot: needs CELL_ADDRESS + CELL_TOKEN in env or .env
+python -m src.operator_ui --monitor  # real robot, read-only: watch state, cameras, force; no commands except STOP
+python -m src.operator_ui            # real robot, full control: needs CELL_ADDRESS + CELL_TOKEN in env or .env
 ```
 
 Open http://localhost:8000. **STOP = big red button or Space.** The first browser tab that clicks *Take control* is the driver; every other tab or laptop is view-only (STOP still works for everyone). `--lan` lets teammates open it from their laptops.
