@@ -376,3 +376,13 @@ body.demo-mode .cb-state { visibility: hidden; }
 
 #rm-manual { display: grid; gap: 14px; }
 #rm-manual:empty { display: none; }
+
+/* team name centred in the control bar; STOP sits inset with a margin instead of touching the corner */
+#topbar.cbar { position: relative; }
+.cb-team { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  font-size: 14px; letter-spacing: 4px; text-transform: uppercase; color: #9aa7b4; white-space: nowrap; }
+.cb-team b { color: #f2f5f8; font-weight: 700; }
+#topbar.cbar .stop { margin: 8px 10px 8px 4px; min-height: 48px; border-radius: 8px; width: 100px; }
+body.demo-mode #topbar.cbar .stop { margin: 10px 12px 10px 6px; min-height: 64px; border-radius: 10px; }
+body.demo-mode .cb-team { font-size: 20px; letter-spacing: 6px; }
+@media (max-width: 1280px) { .cb-team { display: none; } body.demo-mode .cb-team { display: block; } }
