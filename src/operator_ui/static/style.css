@@ -335,7 +335,7 @@ body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
 .cb-btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
 #topbar.cbar .stop { border-radius: 0; min-height: 64px; width: 104px; padding: 0; box-shadow: none; font-size: 22px; }
 #topbar.cbar .stop:active { transform: none; filter: brightness(.9); }
-body.demo-mode #tabs, body.demo-mode .cb-mode, body.demo-mode .cb-control { display: none !important; }
+body.demo-mode #tabs, body.demo-mode .cb-mode, body.demo-mode #btn-release { display: none !important; }
 body.demo-mode #topbar.cbar { padding: 0; min-height: 84px; }
 body.demo-mode #topbar.cbar .stop { min-height: 84px; width: 140px; font-size: 30px; }
 body.demo-mode .cb-st b { font-size: 26px; }
@@ -411,3 +411,6 @@ body.demo-mode .cb-team { font-size: 20px; letter-spacing: 6px; }
 #jog-panel.rm-collapsible.open > h3::before { content: "▾ "; }
 #jog-panel.rm-collapsible > h3::after { content: " · fine adjust"; font-weight: 400; color: var(--muted); font-size: 12px; }
 #jog-panel.rm-collapsible:not(.open) > :not(h3) { display: none; }
+/* Demo: the state text is shown big on the page, but the action it asks for (Take control, Enable, Recover)
+   stays clickable in the bar */
+body.demo-mode .cb-state .cb-actions { visibility: visible; }
