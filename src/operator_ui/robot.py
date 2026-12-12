@@ -160,6 +160,10 @@ class RobotService:
                 st = self.cell.state()
                 if n % 2 == 0:
                     self._gripper = self.cell.gripper_state()
+                    g = self._gripper
+                    # open (> 50 mm) and empty: the pads touch nothing, so their Fz is the sensor offset
+                    if isinstance(g.get("width"), (int, float)) and g["width"] > 0.05 and not g.get("grip_detected"):
+                        self.fingertip.update_grip_zero()
                 if n % 10 == 0:
                     self._poll_slow()
                 self._state = st

@@ -112,6 +112,7 @@ class FingertipFT:
         self.t_rx = {"left": 0.0, "right": 0.0}
         self._count = deque(maxlen=200)
         self.zero: dict[str, list[float]] | None = None
+        self.grip_zero: dict[str, float] | None = None   # pad Fz with the gripper OPEN and empty (sensor offset)
         self.calib = {"left": {"axis": 0, "sign": 1}, "right": {"axis": 0, "sign": 1}, "calibrated": False}
         if calib_file.is_file():
             try:
@@ -157,10 +158,24 @@ class FingertipFT:
             return sum(self._axial(s, self.latest[s], z.get(s)) for s in ("left", "right"))
 
     def grip(self) -> float | None:
+        """Squeeze force, N: |Fz| relative to the pads' value with the gripper open and empty (their offset)."""
         with self._lock:
             if not all(self.latest.values()):
                 return None
-            return (abs(self.latest["left"][2]) + abs(self.latest["right"][2])) / 2
+            z = self.grip_zero or {"left": 0.0, "right": 0.0}
+            return (abs(self.latest["left"][2] - z["left"]) + abs(self.latest["right"][2] - z["right"])) / 2
+
+    def update_grip_zero(self, alpha: float = 0.2) -> None:
+        """Call while the gripper is open and holds nothing: follows the pads' resting Fz (slow average), so an
+        empty gripper reads ~0 N grip instead of the raw sensor offset."""
+        with self._lock:
+            if not all(self.latest.values()):
+                return
+            if self.grip_zero is None:
+                self.grip_zero = {s: self.latest[s][2] for s in ("left", "right")}
+            else:
+                for s in ("left", "right"):
+                    self.grip_zero[s] += alpha * (self.latest[s][2] - self.grip_zero[s])
 
     def tare(self) -> None:
         """Zero for push/pull: take it with the part held but not pushed or pulled."""
@@ -231,6 +246,7 @@ class FingertipFT:
             "grip_n": None if not avail else round(self.grip(), 1),
             "rate_hz": round(rate, 0),
             "zeroed": self.zero is not None,
+            "grip_zeroed": self.grip_zero is not None,
             "calibrated": bool(self.calib.get("calibrated")),
             "axes": {s: f"{'+' if self.calib[s]['sign'] > 0 else '-'}{axes[self.calib[s]['axis']]}"
                      for s in ("left", "right")},

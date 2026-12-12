@@ -147,3 +147,12 @@ def test_flip_in_monitor_mode_sends_nothing(app_env):
     assert c.post("/api/fingertip/flip", json={"client": "A"}).status_code == 200
     assert c.get("/api/status").json()["fingertip"]["axes"]["left"] == "-x"
     assert [x for x in cell.calls if x != "stop"] == []
+
+
+def test_grip_reads_zero_when_open_and_empty(tmp_path):
+    ft = ft_with(tmp_path, [0, 0, -6.5, 0, 0, 0], [0, 0, 7.1, 0, 0, 0])    # offsets of an empty gripper
+    assert ft.grip() == pytest.approx(6.8)                                  # what the screenshot showed
+    ft.update_grip_zero()
+    assert ft.grip() == pytest.approx(0.0)
+    ft.on_sample("left", [0, 0, -21.5, 0, 0, 0]); ft.on_sample("right", [0, 0, 22.1, 0, 0, 0])
+    assert ft.grip() == pytest.approx(15.0)                                 # real squeeze, offset removed
