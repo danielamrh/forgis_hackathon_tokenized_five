@@ -21,8 +21,10 @@ from datetime import datetime
 
 from cell_api import CellError
 
-from .config import LOG_DIR, SNAP_DIR, Settings
+from .config import LOG_DIR, SNAP_DIR, Settings, poses_file, tries_file
 from .geometry import jog_pose, quat_to_rpy_deg
+from .poses import PoseStore
+from .tries import STEPS, TryLog
 
 
 class Refused(Exception):
@@ -109,6 +111,8 @@ class RobotService:
         self.actions: deque = deque(maxlen=60)
         self._cams: dict[str, dict] = {c: {"jpg": None, "t": 0.0, "error": ""} for c in settings.cameras}
         self._running = True
+        self.poses = PoseStore(poses_file(settings.mock))
+        self.tries = TryLog(tries_file(settings.mock))
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self._log_path = LOG_DIR / f"actions_{datetime.now():%Y%m%d}.csv"
         threading.Thread(target=self._poll_state, name="state", daemon=True).start()
@@ -128,6 +132,7 @@ class RobotService:
                     self._gripper = self.cell.gripper_state()
                 self._state = st
                 self._last_rx = time.time()
+                self.tries.track_force(self.force_vector(st))
                 if not self._connected:
                     self.log("system", "connected", "ok")
                 self._connected = True
@@ -164,6 +169,22 @@ class RobotService:
     def busy(self) -> str | None:
         return self._busy
 
+    @staticmethod
+    def force_vector(st: dict) -> list[float | None]:
+        """Fx, Fy, Fz in N: the real wrench if measured, else the estimate from motor currents."""
+        w = st.get("wrench") or []
+        if len(w) >= 3 and not any(isnan(v) for v in w[:3]):
+            return [float(v) for v in w[:3]]
+        ex = st.get("extras") or {}
+        est = [ex.get(f"estimated_tcp_wrench_{i}") for i in range(3)]
+        return [None if v is None or isnan(v) else float(v) for v in est]
+
+    def force_magnitude(self, st: dict) -> float | None:
+        f = self.force_vector(st)
+        if any(v is None for v in f):
+            return None
+        return math.sqrt(sum(v * v for v in f))
+
     def data_age(self) -> float | None:
         if not self._connected:
             return None
@@ -180,9 +201,9 @@ class RobotService:
         stale = self.is_stale()
         cls = classify(self._connected, stale, mode, self._busy)
         pose = st.get("tcp_pose") or []
-        extras = st.get("extras") or {}
-        est = [extras.get(f"estimated_tcp_wrench_{i}") for i in range(6)]
         wrench = st.get("wrench") or []
+        force = self.force_vector(st) if st else [None, None, None]
+        effort = st.get("effort") or []
         g = self._gripper or {}
         return {
             "t": time.time(),
@@ -199,7 +220,15 @@ class RobotService:
             "rpy_deg": [round(v, 1) for v in quat_to_rpy_deg(pose[3:7])] if len(pose) >= 7 else None,
             "joints_deg": [round(math.degrees(v), 1) for v in st.get("position") or [] if not isnan(v)],
             "wrench_available": bool(wrench) and not all(isnan(v) for v in wrench),
-            "force_est_N": [round(v, 2) if v is not None and not isnan(v) else None for v in est[:3]],
+            "force_est_N": [round(v, 2) if v is not None else None for v in force],
+            "force_source": "F/T sensor" if bool(wrench) and not all(isnan(v) for v in wrench)
+                            else "estimate from motor currents",
+            "effort": [None if isnan(v) else round(v, 2) for v in effort] if effort else [],
+            "poses": self.poses.summary(),
+            "try": self.tries.live(),
+            "counters": self.tries.counters(),
+            "tries_recent": self.tries.recent(12),
+            "steps": STEPS,
             "gripper": {
                 "width_mm": round(g["width"] * 1000, 1) if isinstance(g.get("width"), (int, float)) else None,
                 "grip_detected": g.get("grip_detected"),
@@ -345,7 +374,83 @@ class RobotService:
             raise Refused("No connection to the cell.")
         if self._busy:
             raise Refused(f"Robot is busy: {self._busy}.")
+        self.tries.add_recovery()  # counted for the running try (if any)
         self._submit(who, "recover", self.cell.recover, motion=False)
+
+    # ------------------------------------------------------------------ poses (Teach)
+    def save_pose(self, who: str, name: str) -> dict:
+        if not self._connected or self.is_stale():
+            raise Refused("No fresh robot data: cannot save a pose.")
+        if self._busy:
+            raise Refused(f"Robot is busy: {self._busy}. Save when it has stopped.")
+        st = self._state
+        try:
+            entry = self.poses.save(name, st.get("position") or [], st.get("tcp_pose") or [], who)
+        except ValueError as e:
+            raise Refused(str(e))
+        t = entry["tcp_pose"]
+        self.log(who, f"save pose {name}", f"x {t[0]*1000:.1f} y {t[1]*1000:.1f} z {t[2]*1000:.1f} mm")
+        return entry
+
+    def delete_pose(self, who: str, name: str) -> None:
+        if not self.poses.delete(name):
+            raise Refused(f"No pose named {name}.")
+        self.log(who, f"delete pose {name}", "ok")
+
+    def pose_preview(self, name: str) -> dict:
+        """What a go-to would do: shown in the confirmation dialog."""
+        p = self.poses.get(name)
+        if not p:
+            raise Refused(f"No pose named {name}.")
+        cur_j = self._state.get("position") or []
+        cur_t = self._state.get("tcp_pose") or []
+        max_deg = (max(abs(math.degrees(a - b)) for a, b in zip(p["joints"], cur_j))
+                   if len(cur_j) == len(p["joints"]) and not any(isnan(v) for v in cur_j) else None)
+        dist_mm = (math.dist(p["tcp_pose"][:3], cur_t[:3]) * 1000
+                   if len(cur_t) >= 3 and not any(isnan(v) for v in cur_t[:3]) else None)
+        speed = min(self.lim.max_joint_speed, 0.1)
+        return {"name": name, "max_joint_deg": None if max_deg is None else round(max_deg, 1),
+                "distance_mm": None if dist_mm is None else round(dist_mm, 1),
+                "speed_deg_s": round(math.degrees(speed), 1),
+                "est_time_s": None if max_deg is None else round(math.radians(max_deg) / speed + 0.5, 1),
+                "target_mm": [round(v * 1000, 1) for v in p["tcp_pose"][:3]]}
+
+    def go_to_pose(self, who: str, name: str, speed: float | None = None) -> None:
+        """Joint move to a taught pose, slow. The UI confirms first (pose_preview)."""
+        self._guard_motion()
+        p = self.poses.get(name)
+        if not p:
+            raise Refused(f"No pose named {name}.")
+        joints = p["joints"]
+        names = self.capabilities.get("joint_names") or []
+        if names and len(joints) != len(names):
+            raise Refused(f"Pose {name} has {len(joints)} joints, the robot {len(names)}: re-teach it.")
+        self._check_z(p["tcp_pose"])
+        v = max(0.01, min(float(speed or self.lim.max_joint_speed), self.lim.max_joint_speed))
+        self._submit(who, f"go to {name}", lambda: self.cell.move_j(joints, speed=v))
+
+    # ------------------------------------------------------------------ tries (Log)
+    def try_start(self, who: str, label: str = "manual") -> None:
+        try:
+            self.tries.start(who, label)
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, f"try start ({label})", "ok")
+
+    def try_step(self, who: str, step: str) -> None:
+        if not self.tries.current:
+            raise Refused("No try is running: press Start try.")
+        self.tries.step(step)
+        self.log(who, f"try step {step}", "ok")
+
+    def try_end(self, who: str, success: bool, note: str = "") -> dict:
+        try:
+            row = self.tries.end(success, note)
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "try end", "success" if success else "failure",
+                 f"{row['duration_s']} s, step {row['step_reached']}, peak {row['peak_force_n']} N")
+        return row
 
     def enable(self, who: str, on: bool = True) -> None:
         if not self._connected:

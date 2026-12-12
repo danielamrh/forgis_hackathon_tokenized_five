@@ -20,6 +20,7 @@
     <span>age <b id="f-age">–</b></span>
     <span>mode <b id="f-mode">–</b></span>
     <span>motors <b id="f-enabled">–</b></span>
+    <span id="f-try" class="try-badge hidden"></span>
     <span id="f-mock" class="mock-badge hidden">MOCK</span>
   </div>
   <div class="control-block">
@@ -41,25 +42,45 @@
 
 <nav id="tabs">
   <button class="tab active" data-tab="cell">Cell</button>
-  <button class="tab" data-tab="teach" disabled title="Phase 2">Teach</button>
-  <button class="tab" data-tab="skills" disabled title="Phase 3">Skills</button>
-  <button class="tab" data-tab="record" disabled title="Phase 3">Record</button>
-  <button class="tab" data-tab="log" disabled title="Phase 2">Log</button>
-  <button class="tab" data-tab="demo" disabled title="Phase 3">Demo</button>
+  <button class="tab" data-tab="teach">Teach</button>
+  <button class="tab" data-tab="skills" disabled data-tip="Coming in phase 3">Skills</button>
+  <button class="tab" data-tab="record" disabled data-tip="Coming in phase 3">Record</button>
+  <button class="tab" data-tab="log">Log</button>
+  <button class="tab" data-tab="demo" disabled data-tip="Coming in phase 3">Demo</button>
   <span class="now-next"><span class="muted">Now:</span> <b id="now">–</b></span>
 </nav>
 
-<main id="cell" class="screen">
-  <section class="cams">
-    <div class="cam" data-cam="cam1">
-      <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>
-        <button class="btn small snap" data-cam="cam1">Snapshot</button></div>
-      <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+<!-- ================================================================ CELL -->
+<main id="screen-cell" class="screen">
+  <section class="left">
+    <div class="cams two">
+      <div class="cam" data-cam="cam1">
+        <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>
+          <button class="btn small snap" data-cam="cam1">Snapshot</button></div>
+        <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
+      <div class="cam" data-cam="cam3">
+        <div class="cam-head"><span class="cam-title">Fixed (cam3)</span>
+          <button class="btn small snap" data-cam="cam3">Snapshot</button></div>
+        <div class="cam-body"><img alt="fixed camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
     </div>
-    <div class="cam" data-cam="cam3">
-      <div class="cam-head"><span class="cam-title">Fixed (cam3)</span>
-        <button class="btn small snap" data-cam="cam3">Snapshot</button></div>
-      <div class="cam-body"><img alt="fixed camera"><div class="cam-msg">Waiting for image…</div></div>
+    <div class="panel feel">
+      <div class="feel-head">
+        <h3>Force <span class="muted">last 10 s</span></h3>
+        <div class="seg plot-kind"><button data-v="force" class="on">Force (N)</button><button data-v="effort">Joint effort</button></div>
+      </div>
+      <canvas class="plot" data-plot="main" height="170"></canvas>
+      <div class="plot-legend" data-legend="main"></div>
+      <div class="feel-row">
+        <div><span class="muted">Peak |F| (10 s)</span> <b class="peak-f">–</b> <i>N</i></div>
+        <div class="muted force-src"></div>
+      </div>
+      <canvas class="plot small" data-plot="grip" height="60"></canvas>
+      <div class="feel-row">
+        <div><span class="muted">Gripper width</span> <b class="g-width">–</b> <i>mm</i> · <span class="g-grip">–</span></div>
+        <div class="muted">grip force: not available (RG2-FT values not exposed by the cell)</div>
+      </div>
     </div>
   </section>
 
@@ -74,31 +95,36 @@
         <div><span>Ry</span><b id="r-ry">–</b><i>°</i></div>
         <div><span>Rz</span><b id="r-rz">–</b><i>°</i></div>
       </div>
-      <div class="force-line">Force (est.) <b id="r-force">–</b> <i>N</i> <span id="r-wrench" class="muted"></span></div>
     </div>
 
     <div class="panel" id="jog-panel">
       <h3>Jog <span class="muted">small straight moves</span></h3>
-      <div class="seg" id="step-lin">
-        <span class="seg-label">Step</span>
-        <button data-v="1">1 mm</button><button data-v="5" class="on">5 mm</button><button data-v="10">10 mm</button>
-      </div>
-      <div class="jog-grid">
-        <button class="jog" data-axis="y" data-dir="1" title="↑">+Y</button>
-        <button class="jog" data-axis="z" data-dir="1" title="Page Up">+Z ⤒</button>
-        <button class="jog" data-axis="x" data-dir="-1" title="←">−X</button>
-        <button class="jog" data-axis="x" data-dir="1" title="→">+X</button>
-        <button class="jog" data-axis="y" data-dir="-1" title="↓">−Y</button>
-        <button class="jog" data-axis="z" data-dir="-1" title="Page Down">−Z ⤓</button>
-      </div>
-      <div class="seg" id="step-rot">
-        <span class="seg-label">Rotate</span>
-        <button data-v="1" class="on">1°</button><button data-v="5">5°</button>
-      </div>
-      <div class="rot-grid">
-        <button class="jog" data-axis="rx" data-dir="-1">−Rx</button><button class="jog" data-axis="rx" data-dir="1">+Rx</button>
-        <button class="jog" data-axis="ry" data-dir="-1">−Ry</button><button class="jog" data-axis="ry" data-dir="1">+Ry</button>
-        <button class="jog" data-axis="rz" data-dir="-1" title="Q">−Rz</button><button class="jog" data-axis="rz" data-dir="1" title="E">+Rz</button>
+      <div class="jog-wrap">
+        <div>
+          <div class="seg" id="step-lin">
+            <span class="seg-label">Step</span>
+            <button data-v="1">1 mm</button><button data-v="5" class="on">5 mm</button><button data-v="10">10 mm</button>
+          </div>
+          <div class="jog-grid">
+            <button class="jog" data-axis="y" data-dir="1" data-tip="Key ↑">+Y</button>
+            <button class="jog" data-axis="z" data-dir="1" data-tip="Key Page Up">+Z ⤒</button>
+            <button class="jog" data-axis="x" data-dir="-1" data-tip="Key ←">−X</button>
+            <button class="jog" data-axis="x" data-dir="1" data-tip="Key →">+X</button>
+            <button class="jog" data-axis="y" data-dir="-1" data-tip="Key ↓">−Y</button>
+            <button class="jog" data-axis="z" data-dir="-1" data-tip="Key Page Down">−Z ⤓</button>
+          </div>
+        </div>
+        <div>
+          <div class="seg" id="step-rot">
+            <span class="seg-label">Rotate</span>
+            <button data-v="1" class="on">1°</button><button data-v="5">5°</button>
+          </div>
+          <div class="rot-grid">
+            <button class="jog" data-axis="rx" data-dir="-1">−Rx</button><button class="jog" data-axis="rx" data-dir="1">+Rx</button>
+            <button class="jog" data-axis="ry" data-dir="-1">−Ry</button><button class="jog" data-axis="ry" data-dir="1">+Ry</button>
+            <button class="jog" data-axis="rz" data-dir="-1" data-tip="Key Q">−Rz</button><button class="jog" data-axis="rz" data-dir="1" data-tip="Key E">+Rz</button>
+          </div>
+        </div>
       </div>
       <label class="speed">Speed <input type="range" id="speed" min="1" max="50" step="1" value="20">
         <b id="speed-val">20</b> <i>mm/s</i> <span class="muted" id="speed-max"></span></label>
@@ -111,7 +137,6 @@
 
     <div class="panel" id="grip-panel">
       <h3>Gripper <span class="muted">OnRobot RG2-FT</span></h3>
-      <div class="grip-state">Width <b id="g-width">–</b> <i>mm</i> · <span id="g-grip">–</span></div>
       <div class="row">
         <button class="btn big" id="g-open">Open</button>
         <button class="btn big" id="g-close">Close</button>
@@ -126,10 +151,10 @@
 
     <div class="panel log-panel">
       <h3>Last actions</h3>
-      <ul id="actions"></ul>
+      <ul class="actions"></ul>
     </div>
 
-    <div class="panel mock-panel hidden" id="mock-panel">
+    <div class="panel mock-panel hidden">
       <h3>Mock: inject fault</h3>
       <div class="row">
         <button class="btn small" data-fault="protective_stop">Protective stop</button>
@@ -141,11 +166,102 @@
   </section>
 </main>
 
+<!-- ================================================================ TEACH -->
+<main id="screen-teach" class="screen hidden">
+  <section class="left">
+    <div class="cams">
+      <div class="cam" data-cam="cam1">
+        <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>
+          <button class="btn small snap" data-cam="cam1">Snapshot</button></div>
+        <div class="cam-body big"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
+    </div>
+  </section>
+  <section class="side">
+    <div class="panel">
+      <h3>1 · Freedrive <span class="muted">move the arm by hand</span></h3>
+      <div class="row">
+        <button class="btn big" id="fd-on">Freedrive ON</button>
+        <button class="btn big" id="fd-off">Freedrive OFF</button>
+      </div>
+      <div class="muted small-text">Hold the arm before switching ON or OFF. Current tool position:
+        <b id="t-pos">–</b> mm</div>
+      <div class="reason" id="fd-reason"></div>
+    </div>
+
+    <div class="panel">
+      <h3>2 · Save current pose</h3>
+      <div class="row">
+        <select id="pose-name"></select>
+        <input type="text" id="pose-custom" placeholder="or custom name" maxlength="40">
+        <button class="btn primary" id="pose-save">Save pose</button>
+      </div>
+      <div class="muted small-text">Saved to <code id="pose-file">configs/poses.yaml</code>. Saving over a name replaces it.</div>
+      <div class="reason" id="save-reason"></div>
+    </div>
+
+    <div class="panel">
+      <h3>3 · Taught poses <span class="muted">go to = slow joint move, with confirmation</span></h3>
+      <table class="poses">
+        <thead><tr><th>Name</th><th>X</th><th>Y</th><th>Z <i>mm</i></th><th>Saved</th><th></th></tr></thead>
+        <tbody id="pose-rows"><tr><td colspan="6" class="muted">No poses yet.</td></tr></tbody>
+      </table>
+      <div class="reason" id="goto-reason"></div>
+    </div>
+  </section>
+</main>
+
+<!-- ================================================================ LOG -->
+<main id="screen-log" class="screen log-screen hidden">
+  <section class="left">
+    <div class="counters">
+      <div class="counter"><b id="c-tries">0</b><span>tries</span></div>
+      <div class="counter ok"><b id="c-succ">0</b><span>successes</span></div>
+      <div class="counter"><b id="c-rate">–</b><span>success rate</span></div>
+      <div class="counter warn"><b id="c-rec">0</b><span>recoveries</span></div>
+      <div class="counter"><b id="c-cycle">–</b><span>mean cycle (s)</span></div>
+    </div>
+
+    <div class="panel">
+      <h3>Current try <span class="muted">log manual or teleop tries; skills will use this in phase 3</span></h3>
+      <div id="try-idle" class="row">
+        <input type="text" id="try-label" placeholder="label, e.g. manual SC end B" maxlength="60">
+        <button class="btn primary big-ish" id="try-start">Start try</button>
+      </div>
+      <div id="try-live" class="hidden">
+        <div class="try-live-line"><b id="try-elapsed">0.0</b> s · step <b id="try-step">–</b> ·
+          peak contact <b id="try-peak">0</b> N · recoveries <b id="try-rec">0</b></div>
+        <div class="row step-buttons" id="try-steps"></div>
+        <div class="row">
+          <input type="text" id="try-note" placeholder="note (optional)" maxlength="200">
+          <button class="btn big ok-btn" id="try-success">✓ Success</button>
+          <button class="btn big fail-btn" id="try-fail">✗ Failure</button>
+        </div>
+      </div>
+      <div class="reason" id="try-reason"></div>
+    </div>
+
+    <div class="panel">
+      <h3>Tries <span class="muted" id="tries-file">data/tries.csv</span></h3>
+      <table class="tries">
+        <thead><tr><th>Time</th><th>Label</th><th>Result</th><th>Step reached</th><th title="contact force: relative to the force at try start">Peak contact <i>N</i></th>
+          <th>Recov.</th><th>Duration <i>s</i></th><th>Note</th></tr></thead>
+        <tbody id="try-rows"><tr><td colspan="8" class="muted">No tries yet.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="side">
+    <div class="panel log-panel tall">
+      <h3>Action log <span class="muted">every action, also in data/logs/</span></h3>
+      <ul class="actions"></ul>
+    </div>
+  </section>
+</main>
+
 <div id="toast" class="toast hidden"><span id="toast-text"></span>
   <a href="#" id="toast-details-link" class="hidden">show details</a>
   <pre id="toast-details" class="hidden"></pre></div>
 
-<!-- modals -->
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-box">
     <h2 id="modal-title"></h2>

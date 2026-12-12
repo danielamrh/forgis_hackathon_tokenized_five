@@ -171,6 +171,40 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
             return driver_action(body, lambda n: robot.clear_z_floor(n))
         return driver_action(body, lambda n: robot.set_z_floor_here(n, float(body.get("margin_mm", 0))))
 
+    # ---------------------------------------------------------------- poses (Teach)
+    @app.post("/api/poses/save")
+    def pose_save(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.save_pose(n, str(body.get("name", "")).strip()))
+
+    @app.post("/api/poses/delete")
+    def pose_delete(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.delete_pose(n, str(body.get("name", ""))))
+
+    @app.get("/api/poses/preview")
+    def pose_preview(name: str):
+        try:
+            return {"ok": True, "result": robot.pose_preview(name)}
+        except Refused as e:
+            return err(404, str(e))
+
+    @app.post("/api/poses/goto")
+    def pose_goto(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.go_to_pose(n, str(body.get("name", "")), body.get("speed")),
+                             need_ack=True)
+
+    # ---------------------------------------------------------------- tries (Log)
+    @app.post("/api/tries/start")
+    def try_start(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.try_start(n, str(body.get("label") or "manual")))
+
+    @app.post("/api/tries/step")
+    def try_step(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.try_step(n, str(body.get("step", ""))))
+
+    @app.post("/api/tries/end")
+    def try_end(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.try_end(n, bool(body.get("success")), str(body.get("note") or "")))
+
     # ---------------------------------------------------------------- cameras
     @app.get("/api/camera/{cam}.jpg")
     def camera(cam: str):

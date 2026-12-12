@@ -150,7 +150,26 @@ class FakeCell:
 
         def apply(f):
             self.tcp_pose = [a + (b - a) * f for a, b in zip(start, pose)]
+            self.position = self._joints_from_tcp(self.tcp_pose)
         return self._run_motion(dur, apply)
+
+    # Fake kinematics: J1..J3 follow x, y, z linearly (K rad per metre), so joints and tool stay consistent and
+    # go-to-pose can be tested. Not the 850's real kinematics.
+    K = 2.0
+    _J0 = [-1.324, -0.919, -1.385, 4.937, -0.163, -0.066]
+    _T0 = [0.30, -0.20, 0.25]
+
+    def _joints_from_tcp(self, tcp):
+        j = list(self.position)
+        for i in range(3):
+            j[i] = self._J0[i] + self.K * (tcp[i] - self._T0[i])
+        return j
+
+    def _tcp_from_joints(self, joints):
+        t = list(self.tcp_pose)
+        for i in range(3):
+            t[i] = self._T0[i] + (joints[i] - self._J0[i]) / self.K
+        return t
 
     def move_j(self, joints, speed: float = 0.0, acceleration: float = 0.0) -> str:
         self._check_link(); self._log("move_j")
@@ -160,6 +179,7 @@ class FakeCell:
 
         def apply(f):
             self.position = [a + (b - a) * f for a, b in zip(start, joints)]
+            self.tcp_pose = self._tcp_from_joints(self.position)
         return self._run_motion(dur, apply)
 
     def move_c(self, via, pose, speed: float = 0.0, acceleration: float = 0.0) -> str:

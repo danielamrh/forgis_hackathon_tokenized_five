@@ -13,6 +13,15 @@ LOG_DIR = REPO / "data" / "logs"
 SNAP_DIR = REPO / "data" / "snapshots"
 
 
+def poses_file(mock: bool) -> Path:
+    # Separate file for mock: a pose taught on the fake cell must never reach the real arm.
+    return REPO / "configs" / ("poses_mock.yaml" if mock else "poses.yaml")
+
+
+def tries_file(mock: bool) -> Path:
+    return REPO / "data" / ("tries_mock.csv" if mock else "tries.csv")
+
+
 def load_dotenv(path: Path = REPO / ".env") -> None:
     """KEY=VALUE lines from .env; real env vars win."""
     if not path.is_file():

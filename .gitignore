@@ -8,3 +8,6 @@ C06_connect_PRIVATE.zip
 data/logs/
 data/snapshots/
 .pytest_cache/
+configs/poses_mock.yaml
+data/tries_mock.csv
+data/tries.csv

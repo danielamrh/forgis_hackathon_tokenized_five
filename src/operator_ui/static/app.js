@@ -2,6 +2,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
 // One id per browser TAB (sessionStorage): a second tab is a separate session and starts as viewer.
 // It survives a reload, so the driver keeps control after F5.
 const clientId = sessionStorage.getItem("c06_client") || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -11,8 +12,11 @@ let myName = localStorage.getItem("c06_name") || "";
 let S = null;            // latest status from the backend
 let wsOk = false;
 let stepLin = 5, stepRot = 1;
+let plotKind = "force";
 let toastTimer = null;
 let wizardOpen = false;
+const HIST_S = 10;
+const hist = [];         // {t, f:[fx,fy,fz], e:[...], w}
 
 // ------------------------------------------------------------------ backend calls
 async function api(path, body = {}, { quiet = false, retried = false } = {}) {
@@ -41,10 +45,17 @@ function connectWs() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws?client=${encodeURIComponent(clientId)}&name=${encodeURIComponent(myName)}`);
   ws.onopen = () => { wsOk = true; };
-  ws.onmessage = (ev) => { S = JSON.parse(ev.data); render(); };
+  ws.onmessage = (ev) => { S = JSON.parse(ev.data); pushHistory(); render(); };
   ws.onclose = () => { wsOk = false; render(); setTimeout(connectWs, 1000); };
   ws.onerror = () => ws.close();
   setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: "hb", name: myName })); }, 5000);
+}
+
+function pushHistory() {
+  if (!S || !S.connected) return;
+  const now = Date.now() / 1000;
+  hist.push({ t: now, f: S.force_est_N || [], e: S.effort || [], w: S.gripper ? S.gripper.width_mm : null });
+  while (hist.length && now - hist[0].t > HIST_S) hist.shift();
 }
 
 // Why motion is not allowed right now (null = allowed). One line, plain words.
@@ -60,21 +71,40 @@ function motionBlock({ needReady = true } = {}) {
   if (needReady && code === "freedrive") return "Freedrive is on: turn it off first.";
   return null;
 }
+function driverBlock() {
+  if (!wsOk || !S) return "UI backend not connected.";
+  if (!S.lock.you_are_driver) return S.lock.driver_name ? `View only: ${S.lock.driver_name} is driving.` : "Take control first.";
+  return null;
+}
 
 function setDisabled(els, reason) {
   els.forEach((el) => { el.disabled = !!reason; el.title = reason || el.dataset.tip || ""; });
 }
 
 const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const setHtml = (el, html) => { if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };
 
 function render() {
   if (!wsOk || !S) {
     $("light").className = "light grey";
     $("status-text").textContent = "UI backend offline";
     $("status-next").textContent = "Start it with: python -m src.operator_ui";
-    setDisabled(document.querySelectorAll(".jog, #g-open, #g-close, #g-move"), "UI backend not connected.");
+    setDisabled($$(".jog, #g-open, #g-close, #g-move"), "UI backend not connected.");
     return;
   }
+  renderTop();
+  renderCell();
+  renderTeach();
+  renderLog();
+  drawPlots();
+  if (S.last_error && S.last_error.time !== render.lastErrT) {
+    render.lastErrT = S.last_error.time;
+    toast(S.last_error.text, true, S.last_error.details);
+  }
+}
+
+function renderTop() {
   const st = S.status;
   $("light").className = `light ${st.level}`;
   $("status-text").textContent = st.text;
@@ -83,10 +113,11 @@ function render() {
   $("f-mode").textContent = S.mode || "–";
   $("f-enabled").textContent = S.connected ? (S.enabled ? "on" : "off") : "–";
   $("f-mock").classList.toggle("hidden", !S.mock);
-  $("mock-panel").classList.toggle("hidden", !S.mock);
+  $$(".mock-panel").forEach((p) => p.classList.toggle("hidden", !S.mock));
+  $("f-try").classList.toggle("hidden", !S.try);
+  if (S.try) $("f-try").textContent = `TRY ${S.try.elapsed_s.toFixed(0)} s`;
   $("now").textContent = S.busy ? S.busy : (st.code === "ready" ? "idle" : st.text);
 
-  // lock
   const L = S.lock;
   $("driver-text").textContent = L.you_are_driver ? `You are driving (${myName})`
     : L.driver_name ? `View only · ${L.driver_name} is driving` : "No driver · view only";
@@ -94,48 +125,20 @@ function render() {
   $("btn-take").textContent = L.driver_name ? "Take over…" : "Take control";
   $("btn-release").classList.toggle("hidden", !L.you_are_driver);
 
-  // banner
-  const showBanner = ["red", "amber", "grey", "blue"].includes(st.level);
-  $("banner").className = `banner ${st.level}` + (showBanner ? "" : " hidden");
+  $("banner").className = `banner ${st.level}`;  // always shown: no layout jump
   $("banner-text").textContent = `${st.text} → ${st.next}`;
   const drv = L.you_are_driver;
   $("banner-recover").classList.toggle("hidden", !(drv && (st.code === "estop" || st.code === "protective_stop")));
   $("banner-enable").classList.toggle("hidden", !(drv && st.code === "disabled"));
   $("banner-freedrive-off").classList.toggle("hidden", !(drv && st.code === "freedrive"));
 
-  // readouts
-  const t = S.tcp_mm || [], r = S.rpy_deg || [];
-  ["x", "y", "z"].forEach((k, i) => ($(`r-${k}`).textContent = fmt(t[i])));
-  ["rx", "ry", "rz"].forEach((k, i) => ($(`r-${k}`).textContent = fmt(r[i])));
-  const f = S.force_est_N || [];
-  $("r-force").textContent = f.length && f[0] != null ? `Fx ${fmt(f[0])} · Fy ${fmt(f[1])} · Fz ${fmt(f[2])}` : "not available";
-  $("r-wrench").textContent = S.wrench_available ? "" : "(F/T sensor: not available, estimate from motor currents)";
-  const g = S.gripper || {};
-  $("g-width").textContent = fmt(g.width_mm);
-  $("g-grip").textContent = g.grip_detected ? "holding something" : "empty";
+  // action logs (Cell + Log screens)
+  const rows = (S.actions || []).slice().reverse().map((a) =>
+    `<li>${a.time} · <b>${esc(a.who)}</b> · ${esc(a.action)} · <span class="${a.result === "error" ? "err" : ""}">${esc(a.result)}</span></li>`).join("");
+  $$(".actions").forEach((ul) => setHtml(ul, rows));
 
-  // limits
-  const lim = S.limits;
-  const maxMm = Math.round(lim.max_lin_speed * 1000);
-  const sp = $("speed");
-  if (+sp.max !== maxMm) { sp.max = maxMm; if (+sp.value > maxMm) sp.value = maxMm; }
-  $("speed-val").textContent = sp.value;
-  $("speed-max").textContent = `(max ${maxMm})`;
-  $("zfloor").textContent = lim.z_min_mm == null ? "not set (no workspace box on this cell!)" : `${fmt(lim.z_min_mm)} mm`;
-  $("zfloor").className = lim.z_min_mm == null ? "warn" : "";
-
-  // what is allowed
-  const jogReason = motionBlock();
-  setDisabled(document.querySelectorAll(".jog"), jogReason);
-  $("jog-reason").textContent = jogReason || "";
-  const gripReason = motionBlock({ needReady: false });
-  setDisabled([$("g-open"), $("g-close"), $("g-move")], gripReason);
-  $("grip-reason").textContent = gripReason || "";
-  const ctl = drv ? null : "Take control first.";
-  setDisabled([$("btn-zfloor"), $("btn-zclear")], ctl || (S.busy ? "Robot is busy." : null));
-
-  // cameras
-  document.querySelectorAll(".cam").forEach((el) => {
+  // cameras (all screens)
+  $$(".cam").forEach((el) => {
     const cam = el.dataset.cam, info = (S.cameras || {})[cam];
     const label = (S.camera_labels || {})[cam];
     if (label) el.querySelector(".cam-title").textContent = label;
@@ -145,25 +148,169 @@ function render() {
     msg.classList.toggle("hidden", info.ok && !info.error);
     el.querySelector(".snap").disabled = !info.ok;
   });
-
-  // action log
-  const ul = $("actions");
-  const rows = (S.actions || []).slice().reverse().map((a) =>
-    `<li>${a.time} · <b>${esc(a.who)}</b> · ${esc(a.action)} · <span class="${a.result === "error" ? "err" : ""}">${esc(a.result)}</span></li>`).join("");
-  if (ul.dataset.html !== rows) { ul.innerHTML = rows; ul.dataset.html = rows; }
-
-  // errors from the robot worker
-  if (S.last_error && S.last_error.time !== render.lastErrT) {
-    render.lastErrT = S.last_error.time;
-    toast(S.last_error.text, true, S.last_error.details);
-  }
 }
 
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function renderCell() {
+  const t = S.tcp_mm || [], r = S.rpy_deg || [];
+  ["x", "y", "z"].forEach((k, i) => ($(`r-${k}`).textContent = fmt(t[i])));
+  ["rx", "ry", "rz"].forEach((k, i) => ($(`r-${k}`).textContent = fmt(r[i])));
+  const g = S.gripper || {};
+  $$(".g-width").forEach((el) => (el.textContent = fmt(g.width_mm)));
+  $$(".g-grip").forEach((el) => (el.textContent = g.grip_detected ? "holding something" : "empty"));
+  $$(".force-src").forEach((el) => (el.textContent = S.force_est_N && S.force_est_N[0] != null
+    ? `source: ${S.force_source}` : "force: not available"));
+
+  const lim = S.limits;
+  const maxMm = Math.round(lim.max_lin_speed * 1000);
+  const sp = $("speed");
+  if (+sp.max !== maxMm) { sp.max = maxMm; if (+sp.value > maxMm) sp.value = maxMm; }
+  $("speed-val").textContent = sp.value;
+  $("speed-max").textContent = `(max ${maxMm})`;
+  $("zfloor").textContent = lim.z_min_mm == null ? "not set (no workspace box on this cell!)" : `${fmt(lim.z_min_mm)} mm`;
+  $("zfloor").className = lim.z_min_mm == null ? "warn" : "";
+
+  const jogReason = motionBlock();
+  setDisabled($$(".jog"), jogReason);
+  $("jog-reason").textContent = jogReason || "";
+  const gripReason = motionBlock({ needReady: false });
+  setDisabled([$("g-open"), $("g-close"), $("g-move")], gripReason);
+  $("grip-reason").textContent = gripReason || "";
+  setDisabled([$("btn-zfloor"), $("btn-zclear")], driverBlock() || (S.busy ? "Robot is busy." : null));
+}
+
+function renderTeach() {
+  const t = S.tcp_mm || [];
+  $("t-pos").textContent = t.length ? `x ${fmt(t[0])} · y ${fmt(t[1])} · z ${fmt(t[2])}` : "–";
+  const code = S.status.code;
+  const onReason = motionBlock() || null;
+  const offReason = driverBlock() || (code !== "freedrive" ? "Freedrive is already off." : null);
+  setDisabled([$("fd-on")], code === "freedrive" ? "Freedrive is already on." : onReason);
+  setDisabled([$("fd-off")], offReason);
+  $("fd-on").classList.toggle("on-state", code === "freedrive");
+  $("fd-reason").textContent = code === "freedrive" ? "" : (onReason || "");
+
+  const saveReason = driverBlock() || (!S.connected ? "No connection to the cell." : null) || (S.busy ? `Robot is busy: ${S.busy}.` : null);
+  setDisabled([$("pose-save")], saveReason);
+  $("save-reason").textContent = saveReason || "";
+  $("pose-file").textContent = S.mock ? "configs/poses_mock.yaml (mock only, never used on the real robot)" : "configs/poses.yaml";
+
+  // pose name dropdown: standard names first, ✓ when taught
+  const taught = new Set((S.poses || []).map((p) => p.name));
+  const std = ["start_A", "start_B", "port_A", "port_B", "approach_start_A", "approach_start_B", "approach_port_A", "approach_port_B", "home"];
+  const sel = $("pose-name");
+  const optHtml = std.map((n) => `<option value="${n}">${taught.has(n) ? "✓ " : ""}${n}</option>`).join("");
+  if (sel.dataset.html !== optHtml) { const v = sel.value; sel.innerHTML = optHtml; sel.dataset.html = optHtml; if (v) sel.value = v; }
+
+  const gotoReason = motionBlock();
+  const rows = (S.poses || []).map((p) => `<tr><td><b>${esc(p.name)}</b></td><td>${fmt(p.tcp_mm[0])}</td><td>${fmt(p.tcp_mm[1])}</td>
+      <td>${fmt(p.tcp_mm[2])}</td><td class="muted">${esc((p.saved || "").slice(11, 16))} ${esc(p.by || "")}</td>
+      <td class="nowrap"><button class="btn small primary goto" data-name="${esc(p.name)}">Go to</button>
+      <button class="btn small ghost del" data-name="${esc(p.name)}">Delete</button></td></tr>`).join("")
+    || `<tr><td colspan="6" class="muted">No poses yet. Freedrive ON → move the arm → Save pose.</td></tr>`;
+  setHtml($("pose-rows"), rows);
+  setDisabled($$(".goto"), gotoReason);
+  setDisabled($$(".del"), driverBlock());
+  $("goto-reason").textContent = (S.poses || []).length ? (gotoReason || "") : "";
+}
+
+function renderLog() {
+  const c = S.counters || {};
+  $("c-tries").textContent = c.tries ?? 0;
+  $("c-succ").textContent = c.successes ?? 0;
+  $("c-rate").textContent = c.success_rate == null ? "–" : `${c.success_rate}%`;
+  $("c-rec").textContent = c.recoveries ?? 0;
+  $("c-cycle").textContent = c.mean_cycle_s == null ? "–" : fmt(c.mean_cycle_s);
+  $("tries-file").textContent = S.mock ? "data/tries_mock.csv (mock)" : "data/tries.csv";
+
+  const T = S.try;
+  $("try-idle").classList.toggle("hidden", !!T);
+  $("try-live").classList.toggle("hidden", !T);
+  const reason = driverBlock();
+  setDisabled([$("try-start"), $("try-success"), $("try-fail")], reason);
+  $("try-reason").textContent = reason || "";
+  if (T) {
+    $("try-elapsed").textContent = fmt(T.elapsed_s);
+    $("try-step").textContent = T.step || "–";
+    $("try-peak").textContent = fmt(T.peak_force_n);
+    $("try-rec").textContent = T.recoveries;
+    const steps = (S.steps || []).map((s) => `<button class="btn small step-btn ${T.step === s ? "on" : ""}" data-step="${s}">${s}</button>`).join("");
+    setHtml($("try-steps"), `<span class="muted">Step reached:</span> ${steps}`);
+    setDisabled($$(".step-btn"), reason);
+  }
+  const rows = (S.tries_recent || []).map((r) => `<tr class="${r.success === "1" ? "ok-row" : "fail-row"}">
+      <td>${esc((r.timestamp || "").slice(11, 19))}</td><td>${esc(r.label)}</td>
+      <td><b>${r.success === "1" ? "✓ success" : "✗ failure"}</b></td><td>${esc(r.step_reached || "–")}</td>
+      <td>${esc(r.peak_force_n)}</td><td>${esc(r.recoveries)}</td><td>${esc(r.duration_s)}</td><td>${esc(r.note)}</td></tr>`).join("")
+    || `<tr><td colspan="8" class="muted">No tries yet.</td></tr>`;
+  setHtml($("try-rows"), rows);
+}
+
+// ------------------------------------------------------------------ plots (canvas, no library)
+const COLORS = ["#d0312d", "#1f9d55", "#2563eb", "#1d232b", "#d98a00", "#7c3aed"];
+function drawPlots() {
+  const now = Date.now() / 1000;
+  $$('canvas[data-plot="main"]').forEach((cv) => {
+    if (!cv.offsetParent) return; // hidden screen
+    let series, names, unit;
+    if (plotKind === "force") {
+      names = ["Fx", "Fy", "Fz", "|F|"]; unit = "N";
+      series = [0, 1, 2].map((i) => hist.map((h) => [h.t, h.f[i]]));
+      series.push(hist.map((h) => [h.t, h.f.length >= 3 && h.f[0] != null ? Math.hypot(h.f[0], h.f[1], h.f[2]) : null]));
+    } else {
+      const n = Math.max(0, ...hist.map((h) => h.e.length));
+      names = Array.from({ length: n }, (_, i) => `J${i + 1}`); unit = "Nm";
+      series = names.map((_, i) => hist.map((h) => [h.t, h.e[i]]));
+    }
+    const has = series.some((s) => s.some((p) => p[1] != null));
+    drawLines(cv, series, now, unit, has ? null : "not available");
+    const legend = document.querySelector(`[data-legend="main"]`);
+    if (legend) setHtml(legend, names.map((n, i) => `<span><i style="background:${COLORS[i]}"></i>${n}</span>`).join("") + ` <span class="muted">(${unit})</span>`);
+    const mags = hist.map((h) => (h.f.length >= 3 && h.f[0] != null ? Math.hypot(h.f[0], h.f[1], h.f[2]) : 0));
+    $$(".peak-f").forEach((el) => (el.textContent = hist.length && has ? fmt(Math.max(...mags)) : "–"));
+  });
+  $$('canvas[data-plot="grip"]').forEach((cv) => {
+    if (!cv.offsetParent) return;
+    const s = [hist.map((h) => [h.t, h.w])];
+    drawLines(cv, s, now, "mm", s[0].some((p) => p[1] != null) ? null : "not available", [0, null]);
+  });
+}
+
+function drawLines(cv, series, now, unit, emptyMsg, fixedRange) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const padL = 40, padR = 8, padT = 6, padB = 16;
+  ctx.font = "11px system-ui";
+  ctx.fillStyle = "#6b7380";
+  if (emptyMsg) { ctx.fillText(emptyMsg, padL, h / 2); return; }
+  let lo = Infinity, hi = -Infinity;
+  series.forEach((s) => s.forEach(([, v]) => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+  if (fixedRange && fixedRange[0] != null) lo = Math.min(lo, fixedRange[0]);
+  if (hi - lo < 2) { const m = (hi + lo) / 2; lo = m - 1; hi = m + 1; }
+  const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+  const X = (t) => padL + ((t - (now - HIST_S)) / HIST_S) * (w - padL - padR);
+  const Y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (h - padT - padB);
+  // grid: zero line + min/max labels
+  ctx.strokeStyle = "#e6e8eb"; ctx.lineWidth = 1;
+  [lo, (lo + hi) / 2, hi].forEach((v) => { ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(w - padR, Y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(1), 2, Y(v) + 4); });
+  if (lo < 0 && hi > 0) { ctx.strokeStyle = "#b9bec5"; ctx.beginPath(); ctx.moveTo(padL, Y(0)); ctx.lineTo(w - padR, Y(0)); ctx.stroke(); }
+  ctx.fillText(`−${HIST_S} s`, padL, h - 3); ctx.fillText("now", w - padR - 22, h - 3); ctx.fillText(unit, 2, h - 3);
+  series.forEach((s, i) => {
+    ctx.strokeStyle = COLORS[i % COLORS.length]; ctx.lineWidth = i === 3 && series.length === 4 ? 2.2 : 1.5;
+    ctx.beginPath(); let pen = false;
+    s.forEach(([t, v]) => { if (v == null) { pen = false; return; } pen ? ctx.lineTo(X(t), Y(v)) : ctx.moveTo(X(t), Y(v)); pen = true; });
+    ctx.stroke();
+  });
+}
 
 // ------------------------------------------------------------------ cameras (~3 fps)
 function camLoop() {
-  document.querySelectorAll(".cam").forEach((el) => {
+  $$(".cam").forEach((el) => {
+    if (!el.offsetParent) return; // only the visible screen
     const cam = el.dataset.cam, info = S && (S.cameras || {})[cam];
     if (!info || !info.ok) return;
     const img = el.querySelector("img");
@@ -175,6 +322,15 @@ function camLoop() {
     next.src = `/api/camera/${cam}.jpg?t=${Date.now()}`;
   });
 }
+
+// ------------------------------------------------------------------ tabs
+function showTab(name) {
+  $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  $$("main.screen").forEach((m) => m.classList.toggle("hidden", m.id !== `screen-${name}`));
+  localStorage.setItem("c06_tab", name);
+  render();
+}
+$$(".tab").forEach((t) => { t.title = t.dataset.tip || ""; t.onclick = () => !t.disabled && showTab(t.dataset.tab); });
 
 // ------------------------------------------------------------------ toast + modals
 function toast(text, isError = false, details = "") {
@@ -270,7 +426,7 @@ function waitFor(cond, ms) {
   });
 }
 
-// ------------------------------------------------------------------ actions
+// ------------------------------------------------------------------ actions: top + cell
 async function doStop() {
   const r = await api("/api/stop");
   if (r) toast("STOP sent");
@@ -303,17 +459,18 @@ function jog(axis, dir, quiet = false) {
   if (btn) { btn.classList.add("flash"); setTimeout(() => btn.classList.remove("flash"), 200); }
   return api("/api/jog", { axis, step, speed }, { quiet });
 }
-document.querySelectorAll(".jog").forEach((b) => (b.onclick = () => jog(b.dataset.axis, +b.dataset.dir)));
+$$(".jog").forEach((b) => (b.onclick = () => jog(b.dataset.axis, +b.dataset.dir)));
 
-function segment(id, setter) {
-  document.querySelectorAll(`#${id} button`).forEach((b) => (b.onclick = () => {
-    document.querySelectorAll(`#${id} button`).forEach((x) => x.classList.remove("on"));
+function segment(sel, setter) {
+  $$(`${sel} button`).forEach((b) => (b.onclick = () => {
+    $$(`${sel} button`).forEach((x) => x.classList.remove("on"));
     b.classList.add("on");
-    setter(+b.dataset.v);
+    setter(b.dataset.v);
   }));
 }
-segment("step-lin", (v) => (stepLin = v));
-segment("step-rot", (v) => (stepRot = v));
+segment("#step-lin", (v) => (stepLin = +v));
+segment("#step-rot", (v) => (stepRot = +v));
+segment(".plot-kind", (v) => { plotKind = v; drawPlots(); });
 $("speed").oninput = () => ($("speed-val").textContent = $("speed").value);
 
 $("g-open").onclick = () => api("/api/gripper", { action: "open" });
@@ -329,11 +486,73 @@ $("btn-zfloor").onclick = async () => {
 };
 $("btn-zclear").onclick = () => api("/api/zfloor", { action: "clear" });
 
-document.querySelectorAll(".snap").forEach((b) => (b.onclick = async () => {
+$$(".snap").forEach((b) => (b.onclick = async () => {
   const r = await api("/api/snapshot", { cam: b.dataset.cam });
   if (r) toast(`Saved data/snapshots/${r.result}`);
 }));
-document.querySelectorAll("[data-fault]").forEach((b) => (b.onclick = () => api("/api/mock/inject", { fault: b.dataset.fault })));
+$$("[data-fault]").forEach((b) => (b.onclick = () => api("/api/mock/inject", { fault: b.dataset.fault })));
+
+// ------------------------------------------------------------------ actions: teach
+$("fd-on").onclick = async () => {
+  const yes = await modal("Freedrive ON?", "<p>The arm becomes movable by hand. <b>Hold it</b> before you confirm, so it cannot sag.</p>",
+    [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Freedrive ON", value: true, cls: "primary" }]);
+  if (yes && (await api("/api/freedrive", { on: true }))) toast("Freedrive ON: move the arm by hand");
+};
+$("fd-off").onclick = async () => {
+  const yes = await modal("Freedrive OFF?", "<p>The arm will hold its position again. Keep your hands on it until it holds.</p>",
+    [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Freedrive OFF", value: true, cls: "primary" }]);
+  if (yes && (await api("/api/freedrive", { on: false }))) toast("Freedrive OFF");
+};
+$("pose-save").onclick = async () => {
+  const name = ($("pose-custom").value.trim() || $("pose-name").value).trim();
+  if (!name) return;
+  const exists = (S.poses || []).some((p) => p.name === name);
+  if (exists) {
+    const yes = await modal(`Replace ${name}?`, `<p>A pose named <b>${esc(name)}</b> exists. Replace it with the current position?</p>`,
+      [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Replace", value: true, cls: "primary" }]);
+    if (!yes) return;
+  }
+  const r = await api("/api/poses/save", { name });
+  if (r) { toast(`Saved pose ${name}`); $("pose-custom").value = ""; }
+};
+$("pose-rows").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  const name = b.dataset.name;
+  if (b.classList.contains("del")) {
+    const yes = await modal(`Delete ${name}?`, `<p>Remove the taught pose <b>${esc(name)}</b>? This cannot be undone.</p>`,
+      [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Delete", value: true, cls: "danger" }]);
+    if (yes && (await api("/api/poses/delete", { name }))) toast(`Deleted ${name}`);
+    return;
+  }
+  if (b.classList.contains("goto")) {
+    const pv = await fetch(`/api/poses/preview?name=${encodeURIComponent(name)}`).then((r) => r.json());
+    if (!pv.ok) { toast(pv.error, true); return; }
+    const p = pv.result;
+    const big = p.max_joint_deg != null && p.max_joint_deg > 45;
+    const yes = await modal(`Go to ${name}?`,
+      `<p>Slow joint move to <b>${esc(name)}</b> (x ${fmt(p.target_mm[0])}, y ${fmt(p.target_mm[1])}, z ${fmt(p.target_mm[2])} mm).</p>
+       <ul><li>Tool travels about <b>${fmt(p.distance_mm, 0)} mm</b></li>
+       <li>Largest joint change <b>${fmt(p.max_joint_deg)}°</b> at ${fmt(p.speed_deg_s)} °/s, about <b>${fmt(p.est_time_s, 0)} s</b></li></ul>
+       ${big ? '<p class="warn-text">Large move: check the path is clear and keep a hand on the e-stop.</p>' : ""}
+       <p>Path is a joint move: the tool does <b>not</b> travel in a straight line.</p>`,
+      [{ label: "Cancel", value: false, cls: "ghost" }, { label: `Go to ${name}`, value: true, cls: "primary" }]);
+    if (yes) await api("/api/poses/goto", { name });
+  }
+});
+
+// ------------------------------------------------------------------ actions: log
+$("try-start").onclick = () => api("/api/tries/start", { label: $("try-label").value.trim() || "manual" });
+$("try-steps").addEventListener("click", (e) => {
+  const b = e.target.closest(".step-btn");
+  if (b && !b.disabled) api("/api/tries/step", { step: b.dataset.step });
+});
+async function endTry(success) {
+  const r = await api("/api/tries/end", { success, note: $("try-note").value.trim() });
+  if (r) { $("try-note").value = ""; toast(success ? "Try logged: success" : "Try logged: failure"); }
+}
+$("try-success").onclick = () => endTry(true);
+$("try-fail").onclick = () => endTry(false);
 
 // ------------------------------------------------------------------ keyboard
 const KEYMAP = { ArrowLeft: ["x", -1], ArrowRight: ["x", 1], ArrowUp: ["y", 1], ArrowDown: ["y", -1],
@@ -344,12 +563,17 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" || (e.code === "Space" && !typing)) {
     e.preventDefault();
     if (!e.repeat) doStop();
-    if (!$("modal").classList.contains("hidden") && !wizardOpen) closeModal();
+    // An open dialog is cancelled (its Cancel button), so the waiting action resolves cleanly.
+    if (!$("modal").classList.contains("hidden")) {
+      const cancel = document.querySelector("#modal-actions .ghost");
+      if (cancel) cancel.click();
+    }
     return;
   }
   if (typing || !$("modal").classList.contains("hidden")) return;
+  if ($("screen-cell").classList.contains("hidden")) return; // jog keys only on the Cell screen
   if (["1", "2", "3"].includes(e.key)) {
-    const b = document.querySelectorAll("#step-lin button")[+e.key - 1];
+    const b = $$("#step-lin button")[+e.key - 1];
     if (b) b.click();
     return;
   }
@@ -365,4 +589,4 @@ document.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------------ start
 connectWs();
 setInterval(camLoop, 333);
-render();
+showTab(localStorage.getItem("c06_tab") || "cell");

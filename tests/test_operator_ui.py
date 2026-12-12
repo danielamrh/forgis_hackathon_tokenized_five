@@ -16,11 +16,14 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("src.operator_ui.config.LIMITS_FILE", tmp_path / "limits.json")
     monkeypatch.setattr("src.operator_ui.robot.LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr("src.operator_ui.robot.SNAP_DIR", tmp_path / "snaps")
+    monkeypatch.setattr("src.operator_ui.robot.poses_file", lambda mock: tmp_path / ("poses_mock.yaml" if mock else "poses.yaml"))
+    monkeypatch.setattr("src.operator_ui.robot.tries_file", lambda mock: tmp_path / ("tries_mock.csv" if mock else "tries.csv"))
     cell = FakeCell()
     s = Settings(mock=True, limits=Limits())
     app = create_app(s, cell)
     c = TestClient(app)
     wait(lambda: c.get("/api/status").json()["connected"])
+    c.tmp = tmp_path
     return c, cell, app
 
 
@@ -177,3 +180,82 @@ def test_camera_frames_served(env):
     c, _, _ = env
     wait(lambda: c.get("/api/camera/cam1.jpg").status_code == 200)
     assert c.get("/api/camera/cam1.jpg").headers["content-type"] == "image/jpeg"
+
+
+# ----------------------------------------------------------------------------- phase 2
+
+def ready(c):
+    drive(c)
+    c.post("/api/enable", json={"client": "A", "on": True})
+    wait(lambda: status(c)["status"]["code"] == "ready")
+
+
+def test_save_pose_and_go_back(env):
+    c, cell, _ = env
+    ready(c)
+    assert c.post("/api/poses/save", json={"client": "A", "name": "port_A"}).status_code == 200
+    assert (c.tmp / "poses_mock.yaml").exists() and not (c.tmp / "poses.yaml").exists()
+    c.post("/api/jog", json={"client": "A", "axis": "x", "step": 10, "speed": 0.05})
+    wait(lambda: status(c)["busy"] is None and status(c)["tcp_mm"][0] == 310.0)
+    pv = c.get("/api/poses/preview?name=port_A").json()["result"]
+    assert pv["distance_mm"] == pytest.approx(10, abs=0.1)
+    assert c.post("/api/poses/goto", json={"client": "A", "name": "port_A"}).status_code == 200
+    wait(lambda: status(c)["busy"] is None and abs(cell.tcp_pose[0] - 0.30) < 1e-6)
+    assert [p["name"] for p in status(c)["poses"]] == ["port_A"]
+
+
+def test_pose_rules(env):
+    c, cell, _ = env
+    ready(c)
+    assert c.post("/api/poses/save", json={"client": "A", "name": "bad name!"}).status_code == 409
+    assert c.post("/api/poses/save", json={"client": "B", "name": "port_B"}).status_code == 403  # viewer
+    assert c.post("/api/poses/goto", json={"client": "A", "name": "nope"}).status_code == 409
+    c.post("/api/poses/save", json={"client": "A", "name": "low"})
+    c.post("/api/jog", json={"client": "A", "axis": "z", "step": 10, "speed": 0.05})
+    wait(lambda: status(c)["busy"] is None and status(c)["tcp_mm"][2] == 260.0)
+    c.post("/api/zfloor", json={"client": "A", "action": "set"})          # floor at 260 mm
+    r = c.post("/api/poses/goto", json={"client": "A", "name": "low"})    # pose at 250 mm
+    assert r.status_code == 409 and "floor" in r.json()["error"]
+    assert c.post("/api/poses/delete", json={"client": "A", "name": "low"}).status_code == 200
+
+
+def test_goto_refused_in_freedrive(env):
+    c, cell, _ = env
+    ready(c)
+    c.post("/api/poses/save", json={"client": "A", "name": "home"})
+    c.post("/api/freedrive", json={"client": "A", "on": True})
+    wait(lambda: status(c)["status"]["code"] == "freedrive")
+    r = c.post("/api/poses/goto", json={"client": "A", "name": "home"})
+    assert r.status_code == 409 and "Freedrive" in r.json()["error"]
+
+
+def test_try_log_and_counters(env):
+    c, cell, _ = env
+    ready(c)
+    assert c.post("/api/tries/start", json={"client": "A", "label": "t1"}).status_code == 200
+    assert c.post("/api/tries/start", json={"client": "A"}).status_code == 409   # one at a time
+    c.post("/api/tries/step", json={"client": "A", "step": "insert"})
+    cell.inject("protective_stop")
+    wait(lambda: status(c)["status"]["code"] == "protective_stop")
+    c.post("/api/recover", json={"client": "A"})
+    wait(lambda: status(c)["status"]["code"] == "ready")
+    row = c.post("/api/tries/end", json={"client": "A", "success": False, "note": "jam"}).json()["result"]
+    assert row["step_reached"] == "insert" and row["recoveries"] == "1" and row["success"] == "0"
+    c.post("/api/tries/start", json={"client": "A", "label": "t2"})
+    c.post("/api/tries/end", json={"client": "A", "success": True})
+    k = status(c)["counters"]
+    assert k["tries"] == 2 and k["successes"] == 1 and k["success_rate"] == 50 and k["recoveries"] == 1
+    text = (c.tmp / "tries_mock.csv").read_text()
+    assert text.startswith("timestamp,label,step_reached,peak_force_n") and "jam" in text
+
+
+def test_peak_force_is_tared():
+    from src.operator_ui.tries import TryLog
+    import tempfile, pathlib
+    t = TryLog(pathlib.Path(tempfile.mkdtemp()) / "t.csv")
+    t.start("x")
+    t.track_force([0.7, -2.2, -4.7])       # resting offset: becomes the zero
+    t.track_force([0.7, -2.2, -4.8])
+    assert t.live()["peak_force_n"] < 0.2
+    t.track_force([0.7, -2.2, -16.7])      # 12 N push
+    assert abs(t.live()["peak_force_n"] - 12.0) < 0.01

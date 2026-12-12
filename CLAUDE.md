@@ -23,6 +23,8 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
 - `src/operator_ui/` – operator UI (FastAPI + WebSocket backend, plain HTML/JS frontend). Backend owns the ONLY Cell; all motion goes through `RobotService` (speed clamp, z floor, one motion at a time, stop() on error, every action logged to `data/logs/`).
   - `fake_cell.py` – mock Cell (CELL_MOCK=1 / `--mock`), with fault injection.
   - `lock.py` – controller lock (driver vs viewers, e-stop confirmation per session).
+  - `poses.py` – taught poses → `configs/poses.yaml` (mock: `configs/poses_mock.yaml`, never used on the real arm).
+  - `tries.py` – try log → `data/tries.csv` (mock: `tries_mock.csv`) + counters. Peak force is tared at try start (the force estimate has a ~5 N resting offset).
 - `scripts/connect_check.py` – read-only connection check.
 - `tests/` – `python -m pytest tests -q` (mock only, no robot).
 - UX plan: `docs/ui/UX_PLAN.md`.
