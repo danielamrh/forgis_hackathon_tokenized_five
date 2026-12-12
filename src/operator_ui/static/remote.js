@@ -57,20 +57,66 @@ loader.load("/static/robot/uf850.urdf", (r) => {
   setStatus("");
 }, undefined, (e) => setStatus(`3D model could not load: ${e}`));
 
-// Simple RG2-FT stand-in on the flange: body + two fingers, 229 mm to the tool point.
+// RG2-FT twin on the flange, built from simple shapes at its rough size (there is no vendor CAD of the gripper in
+// the challenge Drive). The fingers are two parallel links per side that follow the LIVE gripper width
+// (status.gripper.width_mm); each fingertip is the RG2-FT's own F/T sensor with its round grip pad. The pads' flat
+// faces sit at +-width/2, so "closed on a cable" looks right. Pad centre = tool point (229 mm) when closed.
+const GRIP = { pivotZ: 0.175, pivotX: 0.014, arm: 0.055, padR: 0.012, padT: 0.004, sensorT: 0.012 };
+let gripper = null;            // { sides: [{ s, arms, tip }] }
+let gripWidth = 0.05;          // shown width (m), smoothed
+let gripGoal = 0.05;           // latest width from the cell (m)
+
 function addGripper(flange) {
   const g = new THREE.Group();
-  const dark = new THREE.MeshStandardMaterial({ color: 0x3a3f45, roughness: 0.6 });
-  const alu = new THREE.MeshStandardMaterial({ color: 0xb8bec4, roughness: 0.4, metalness: 0.4 });
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.09, 32), alu);
-  body.rotation.x = Math.PI / 2; body.position.z = 0.045; g.add(body);
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.05), alu);
-  palm.position.z = 0.115; g.add(palm);
+  const black = new THREE.MeshStandardMaterial({ color: 0x25292e, roughness: 0.5, metalness: 0.2 });
+  const alu = new THREE.MeshStandardMaterial({ color: 0xd3d7dc, roughness: 0.45, metalness: 0.15 });
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x3b4046, roughness: 0.9 });
+  const box = (w, d, h, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), m); o.position.set(x, y, z); g.add(o); return o; };
+
+  const adapter = new THREE.Mesh(new THREE.CylinderGeometry(0.0375, 0.0375, 0.02, 40), black);
+  adapter.rotation.x = Math.PI / 2; adapter.position.z = 0.01; g.add(adapter);
+  box(0.072, 0.044, 0.145, alu, 0, 0, 0.0925);          // housing
+  box(0.074, 0.046, 0.008, black, 0, 0, 0.024);         // top band
+  box(0.05, 0.036, 0.012, black, 0, 0, 0.171);          // finger nose
+  // wrist camera (cam1) on the side, looking along the tool
+  box(0.03, 0.022, 0.032, black, 0, 0.034, 0.06);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0065, 0.006, 20), new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.2, metalness: 0.6 }));
+  lens.rotation.x = Math.PI / 2; lens.position.set(0, 0.034, 0.079); g.add(lens);
+
+  const sides = [];
   for (const s of [-1, 1]) {
-    const f = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.024, 0.09), dark);
-    f.position.set(s * 0.028, 0, 0.185); g.add(f);
+    const arms = [];
+    for (const y of [-0.013, 0.013]) {
+      const a = new THREE.Group();
+      a.position.set(s * GRIP.pivotX, y, GRIP.pivotZ);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.006, GRIP.arm), alu);
+      m.position.z = GRIP.arm / 2; a.add(m);
+      g.add(a); arms.push(a);
+    }
+    const tip = new THREE.Group();                      // origin = centre of the pad's gripping face
+    const sensor = new THREE.Mesh(new THREE.CylinderGeometry(GRIP.padR + 0.003, GRIP.padR + 0.003, GRIP.sensorT, 40), black);
+    sensor.rotation.z = Math.PI / 2;                    // cylinder axis along x (the gripping direction)
+    sensor.position.x = s * (GRIP.padT + GRIP.sensorT / 2); tip.add(sensor);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(GRIP.padR, GRIP.padR, GRIP.padT, 40), rubber);
+    pad.rotation.z = Math.PI / 2;
+    pad.position.x = s * GRIP.padT / 2; tip.add(pad);
+    g.add(tip);
+    sides.push({ s, arms, tip });
   }
   flange.add(g);
+  gripper = { sides };
+  poseGripper(gripWidth);
+}
+
+// Place the parallel links and fingertips for a gripper width w (m, distance between the two pad faces).
+function poseGripper(w) {
+  if (!gripper) return;
+  for (const { s, arms, tip } of gripper.sides) {
+    const dx = w / 2 + GRIP.padT + GRIP.sensorT / 2 - GRIP.pivotX;   // pivot -> sensor centre, sideways
+    const th = Math.asin(Math.max(-0.95, Math.min(0.95, dx / GRIP.arm)));
+    for (const a of arms) a.rotation.y = s * th;
+    tip.position.set(s * w / 2, 0, GRIP.pivotZ + GRIP.arm * Math.cos(th));
+  }
 }
 
 // ---------------------------------------------------------------- target (drag) + ghost tool
@@ -194,6 +240,19 @@ const VIEWS = {
   iso: [1.3, 1.0, 1.1], front: [0.25, 0.45, 1.6], side: [1.6, 0.45, -0.3], top: [0.2, 1.9, -0.25],
 };
 function view(name) {
+  if (name === "tool" && robot) {                      // close-up on the gripper, from the side of the fingers
+    const S0 = C.status();
+    const tcp = robot.links.tcp, fl = robot.links.tool0;
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    tcp.getWorldPosition(a); fl.getWorldPosition(b);
+    const mid = a.clone().lerp(b, 0.3);
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(fl.getWorldQuaternion(new THREE.Quaternion()));
+    const off = new THREE.Vector3().crossVectors(side, a.clone().sub(b).normalize()).normalize();   // look across the fingers
+    orbit.target.copy(mid);
+    camera.position.copy(mid).addScaledVector(off, 0.5).addScaledVector(side, 0.18).add(new THREE.Vector3(0, 0.08, 0));
+    document.querySelectorAll(".rm-view-btn").forEach((x) => x.classList.toggle("on", x.dataset.v === name));
+    return S0;
+  }
   const S = C.status();
   const t = S && S.tcp_pose ? new THREE.Vector3(S.tcp_pose[0], S.tcp_pose[2], -S.tcp_pose[1]) : new THREE.Vector3(0.2, 0.3, 0.3);
   const mid = t.clone().multiplyScalar(0.5).add(new THREE.Vector3(0, 0.25, 0));
@@ -219,6 +278,8 @@ window.addEventListener("c06-status", () => {
   const S = C.status();
   if (!S) return;
   if (S.joints_rad && S.joints_rad.length >= 6) goal = S.joints_rad.slice(0, 6);
+  const wmm = S.gripper && S.gripper.width_mm;
+  if (typeof wmm === "number" && wmm >= 0) gripGoal = Math.min(0.1, wmm / 1000);
   if (!framed && S.tcp_pose) { framed = true; view("iso"); }       // frame the arm once real data is there
   if (!dirty && !gizmo.dragging && S.tcp_pose) setTargetFrom(S.tcp_pose);   // follow the tool until dragged
   if (sentGo && !S.busy && S.tcp_pose && dirty) {                         // reached (or stopped): follow again
@@ -254,6 +315,10 @@ function frame() {
       robot.setJointValue(jointNames[i], shown[i]);
     }
   }
+  if (gripper && Math.abs(gripGoal - gripWidth) > 0.0001) {
+    gripWidth += (gripGoal - gripWidth) * 0.3;
+    poseGripper(gripWidth);
+  }
   if (robot) {
     const tcp = robot.links.tcp;
     tcp.updateWorldMatrix(true, false);
@@ -280,7 +345,7 @@ function frame() {
   orbit.update();
   renderer.render(scene, camera);
 }
-window.c06remote = { scene, world, target, get robot() { return robot; } };   // for debugging in the console
+window.c06remote = { scene, world, target, camera, orbit, gizmo, get robot() { return robot; }, get gripper() { return gripper; }, poseGripper };   // for debugging in the console
 resize();
 view("iso");
 frame();
