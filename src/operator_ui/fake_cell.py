@@ -39,6 +39,8 @@ class FakeCell:
         self.holes: list[dict] = []
         self.stiffness_n_per_mm = 12.0
         self.contact_n = 0.0
+        self.snag: list[float] | None = None   # where the cable got stuck: it pulls harder with every mm from here
+        self.snag_n_per_mm = 3.0
         self.recording: dict | None = None
         self.last_episode: dict | None = None
         self.jog_on = False
@@ -60,6 +62,10 @@ class FakeCell:
                 self.disconnected = True
             elif fault == "reconnect":
                 self.disconnected = False
+            elif fault == "cable_stuck":
+                self.snag = list(self.tcp_pose[:3])
+            elif fault == "cable_free":
+                self.snag = None
             else:
                 raise ValueError(fault)
 
@@ -86,7 +92,8 @@ class FakeCell:
         t = time.time() - self._t0
         with self._lock:
             pressing = 3.0 if self.moving else 0.0
-            est = [0.7 + 0.1 * math.sin(t), -2.2 + 0.1 * math.cos(t),
+            pull = self.snag_n_per_mm * 1000 * math.dist(self.tcp_pose[:3], self.snag) if self.snag else 0.0
+            est = [0.7 + pull + 0.1 * math.sin(t), -2.2 + 0.1 * math.cos(t),
                    -4.7 - pressing - self.contact_n + random.gauss(0, 0.05),
                    0.4, 0.07, 0.1]
             return {
@@ -171,13 +178,16 @@ class FakeCell:
     def move_l(self, pose, speed: float = 0.0, acceleration: float = 0.0) -> str:
         self._check_link(); self._log("move_l")
         self._require_ready("move_l")
+        n0 = self.contact_n
         pose = self._contact_limit(pose)
+        n1, self.contact_n = self.contact_n, n0  # the force builds up during the move, not at its start
         start = list(self.tcp_pose)
         dist = math.dist(start[:3], pose[:3])
         dur = max(0.1, dist / (speed or 0.05))
 
         def apply(f):
             self.tcp_pose = [a + (b - a) * f for a, b in zip(start, pose)]
+            self.contact_n = n0 + (n1 - n0) * f
             self.position = self._joints_from_tcp(self.tcp_pose)
         return self._run_motion(dur, apply)
 

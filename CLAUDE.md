@@ -34,13 +34,14 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
 ## Code layout
 - `src/operator_ui/` – operator UI (FastAPI + WebSocket backend, plain HTML/JS frontend). Backend owns the ONLY Cell; all motion goes through `RobotService` (speed clamp, z floor, one motion at a time, stop() on error, every action logged to `data/logs/`).
   - `fake_cell.py` – mock Cell (CELL_MOCK=1 / `--mock`), with fault injection.
+  - `force_guard.py` – stops UI motions when the contact force goes over the step's limit (`force_stop_n` in `configs/limits.json`). Manual moves never zero the force by themselves (small jogs would hide a growing pull). Not active for teleop, monitor mode or `run_policy.py`.
   - `lock.py` – controller lock (driver vs viewers, e-stop confirmation per session).
   - `poses.py` – taught poses → `configs/poses.yaml` (mock: `configs/poses_mock.yaml`, never used on the real arm).
   - `tries.py` – try log → `data/tries.csv` (mock: `tries_mock.csv`) + counters. Peak force is tared at try start (the force estimate has a ~5 N resting offset).
   - `skills.py` – skill runner: steps locate→grasp→extract→transfer→align→insert→verify per end (A, B), retries,
     recovery, live state for the UI. Step functions are BASELINES on taught poses; replace them (vision, tug test),
     keep the runner. Insert = guarded 1 mm steps along approach_port_X → port_X (any direction, also tilted),
-    force cap 15 N, spiral search perpendicular to that axis on jams (the spiral advances only after a jam, not
+    force cap `force_stop_n.insert` (15 N), spiral search perpendicular to that axis on jams (the spiral advances only after a jam, not
     after a protective stop). STOP cancels a run and is never retried.
 - `scripts/connect_check.py` – read-only connection check.
 - `tests/` – `python -m pytest tests -q` (mock only, no robot).

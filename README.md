@@ -56,6 +56,8 @@ python -m src.operator_ui            # real robot, full control: needs CELL_ADDR
 
 Open http://localhost:8000. **STOP = big red button or Space.** The first browser tab that clicks *Take control* is the driver; every other tab or laptop is view-only (STOP still works for everyone). `--lan` lets teammates open it from their laptops.
 
+**Force limit:** while the UI moves the arm, it stops the arm when the contact force (estimate from motor currents, relative to a zero in free air) goes over the limit of the current step, for example when the cable is stuck. Green = OK, yellow = above 70 %, red = over the limit. Insert jams back off and retry; in other steps the arm backs off and a person must check. Limits are in `configs/limits.json` (`force_stop_n`) or on the Cell tab: **start values, tune them on the robot**. Teleop, `--monitor` and other programs are displayed but not stopped. To show it without the robot: `--mock`, *Seed demo poses + ports*, start a run, press *Cable stuck*.
+
 Safety built in: speed capped at 50 mm/s, jog steps ≤ 10 mm / 5°, an optional Z floor (the cell has no workspace box), one motion at a time, "person at e-stop?" before the first motion, every action logged to `data/logs/`. UX plan: [docs/ui/UX_PLAN.md](docs/ui/UX_PLAN.md). Tests: `python -m pytest tests -q`.
 
 ## Repository structure

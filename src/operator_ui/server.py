@@ -179,6 +179,23 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
             return driver_action(body, lambda n: robot.clear_z_floor(n))
         return driver_action(body, lambda n: robot.set_z_floor_here(n, float(body.get("margin_mm", 0))))
 
+    @app.post("/api/force/zero")
+    def force_zero(body: dict = Body(...)):
+        if not settings.read_only:
+            return driver_action(body, lambda n: robot.zero_force(n))
+        try:  # sends nothing to the robot: allowed while only watching
+            return {"ok": True, "result": robot.zero_force(who(body)[1])}
+        except Refused as e:
+            return err(409, str(e))
+
+    @app.post("/api/force/limit")
+    def force_limit(body: dict = Body(...)):
+        try:
+            newton = float(body.get("limit_n"))
+        except (TypeError, ValueError):
+            return err(400, "Give the limit in N.")
+        return driver_action(body, lambda n: robot.set_force_limit(n, str(body.get("step")), newton))
+
     # ---------------------------------------------------------------- poses (Teach)
     @app.post("/api/poses/save")
     def pose_save(body: dict = Body(...)):

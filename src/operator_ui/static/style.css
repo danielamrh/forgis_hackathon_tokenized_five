@@ -266,3 +266,16 @@ body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
 .demo-grid .cam-body { max-height: calc(100vh - 520px); min-height: 200px; }
 
 .monitor-badge { background: #0e7490; color: #fff; padding: 2px 8px; border-radius: 4px; font-weight: 700; }
+
+/* force guard: contact force against the limit of the current step */
+.force-gauge { margin: 4px 0 8px; }
+.fg-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.fg-head b { font-size: 20px; } .fg-head span { font-size: 13px; }
+.fg-green { color: var(--green); } .fg-yellow { color: #a86a00; } .fg-red { color: var(--red); } .fg-none { color: var(--muted); }
+.fg-bar { position: relative; height: 16px; background: #eceef1; border-radius: 8px; margin-top: 4px; overflow: hidden; }
+.fg-fill { height: 100%; } .fg-bg-green { background: var(--green); } .fg-bg-yellow { background: var(--amber); }
+.fg-bg-red { background: var(--red); } .fg-bg-none { background: var(--grey); }
+.fg-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--amber); } .fg-mark.stop-at { width: 3px; background: var(--red); }
+.force-trip { margin-top: 6px; padding: 8px 12px; border-radius: 8px; background: #fde8e8; color: #8a1c1a; font-weight: 700; }
+.force-set select { padding: 5px; border: 1px solid #c4cad2; border-radius: 6px; background: #fff; }
+.demo .fg-head b { font-size: 30px; } .demo .fg-bar { height: 24px; } .demo .force-trip { font-size: 20px; }

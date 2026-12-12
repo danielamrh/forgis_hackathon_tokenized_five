@@ -12,7 +12,7 @@ let myName = localStorage.getItem("c06_name") || "";
 let S = null;            // latest status from the backend
 let wsOk = false;
 let stepLin = 5, stepRot = 1;
-let plotKind = "force";
+let plotKind = "contact";  // contact | force | effort
 let toastTimer = null;
 let wizardOpen = false;
 const HIST_S = 10;
@@ -54,7 +54,7 @@ function connectWs() {
 function pushHistory() {
   if (!S || !S.connected) return;
   const now = Date.now() / 1000;
-  hist.push({ t: now, f: S.force_est_N || [], e: S.effort || [], w: S.gripper ? S.gripper.width_mm : null });
+  hist.push({ t: now, f: S.force_est_N || [], e: S.effort || [], g: S.force_guard || {}, w: S.gripper ? S.gripper.width_mm : null });
   while (hist.length && now - hist[0].t > HIST_S) hist.shift();
 }
 
@@ -98,6 +98,7 @@ function render() {
   }
   renderTop();
   renderCell();
+  renderForce();
   renderTeach();
   renderLog();
   renderSkills();
@@ -189,6 +190,29 @@ function renderCell() {
   setDisabled([$("g-open"), $("g-close"), $("g-move")], gripReason);
   $("grip-reason").textContent = gripReason || "";
   setDisabled([$("btn-zfloor"), $("btn-zclear")], driverBlock() || (S.busy ? "Robot is busy." : null));
+}
+
+// Contact force against the limit of the current step. The backend stops the arm; this only shows it.
+const FORCE_WORD = { green: "OK", yellow: "Careful", red: "Over the limit", none: "No force data" };
+const FORCE_STEP = { default: "jog / gripper", transfer: "transfer / go to pose" };
+function renderForce() {
+  const g = S.force_guard;
+  if (!g) return;
+  const full = g.limit_n * 1.3, pct = (v) => `${Math.min(100, (100 * v) / full).toFixed(1)}%`;
+  const t = g.last_trip, fresh = t && t.age_s < 8;
+  const who = g.armed ? FORCE_STEP[g.step] || g.step : S.jog.on || S.read_only ? "display only, does not stop the arm" : "idle";
+  const msg = !fresh ? "" : `<div class="force-trip">${t.stopped ? "■ Arm stopped" : "STOP FAILED: use the e-stop"} · ${esc(t.text)} · ${esc(FORCE_STEP[t.step] || t.step)}</div>`;
+  const html = `<div class="fg-head"><b class="fg-${g.level}">${g.contact_n == null ? "–" : fmt(g.contact_n, 0)} N · ${FORCE_WORD[g.level]}</b>`
+    + `<span class="muted">limit ${fmt(g.limit_n, 0)} N · ${esc(who)} · force stops: ${g.trips}</span></div>`
+    + `<div class="fg-bar"><div class="fg-fill fg-bg-${g.level}" style="width:${pct(g.contact_n || 0)}"></div>`
+    + `<span class="fg-mark warn" style="left:${pct(g.warn_n)}"></span><span class="fg-mark stop-at" style="left:${pct(g.limit_n)}"></span></div>${msg}`;
+  $$(".force-gauge").forEach((el) => setHtml(el, html));
+  const steps = Object.keys(g.limits), sel = $("force-step");
+  setHtml(sel, steps.map((s) => `<option value="${esc(s)}">${esc(FORCE_STEP[s] || s)}</option>`).join(""));
+  if (document.activeElement !== $("force-limit") && !$("force-limit").dataset.edited) $("force-limit").value = g.limits[sel.value];
+  const busy = S.busy ? "Robot is busy." : null;
+  setDisabled([$("force-zero")], S.read_only ? null : driverBlock() || busy);
+  setDisabled([$("force-save")], driverBlock() || busy);
 }
 
 function renderTeach() {
@@ -394,8 +418,12 @@ function drawPlots() {
   const now = Date.now() / 1000;
   $$('canvas[data-plot="main"]').forEach((cv) => {
     if (!cv.offsetParent) return; // hidden screen
-    let series, names, unit;
-    if (plotKind === "force") {
+    let series, names, unit, dashed = 0;
+    if (plotKind === "contact") {
+      names = ["contact", "warning", "stop limit"]; unit = "N"; dashed = 2;
+      series = ["contact_n", "warn_n", "limit_n"].map((k) => hist.map((h) => [h.t, h.g[k] ?? null]));
+      if (!hist.some((h) => h.g.contact_n != null)) series = series.map(() => []);
+    } else if (plotKind === "force") {
       names = ["Fx", "Fy", "Fz", "|F|"]; unit = "N";
       series = [0, 1, 2].map((i) => hist.map((h) => [h.t, h.f[i]]));
       series.push(hist.map((h) => [h.t, h.f.length >= 3 && h.f[0] != null ? Math.hypot(h.f[0], h.f[1], h.f[2]) : null]));
@@ -405,9 +433,10 @@ function drawPlots() {
       series = names.map((_, i) => hist.map((h) => [h.t, h.e[i]]));
     }
     const has = series.some((s) => s.some((p) => p[1] != null));
-    drawLines(cv, series, now, unit, has ? null : "not available");
+    const colors = plotKind === "contact" ? ["#2563eb", "#d98a00", "#d0312d"] : COLORS;
+    drawLines(cv, series, now, unit, has ? null : "not available", plotKind === "contact" ? [0, null] : undefined, colors, dashed);
     const legend = document.querySelector(`[data-legend="main"]`);
-    if (legend) setHtml(legend, names.map((n, i) => `<span><i style="background:${COLORS[i]}"></i>${n}</span>`).join("") + ` <span class="muted">(${unit})</span>`);
+    if (legend) setHtml(legend, names.map((n, i) => `<span><i style="background:${colors[i]}"></i>${n}</span>`).join("") + ` <span class="muted">(${unit})</span>`);
     const mags = hist.map((h) => (h.f.length >= 3 && h.f[0] != null ? Math.hypot(h.f[0], h.f[1], h.f[2]) : 0));
     $$(".peak-f").forEach((el) => (el.textContent = hist.length && has ? fmt(Math.max(...mags)) : "–"));
   });
@@ -418,7 +447,7 @@ function drawPlots() {
   });
 }
 
-function drawLines(cv, series, now, unit, emptyMsg, fixedRange) {
+function drawLines(cv, series, now, unit, emptyMsg, fixedRange, colors = COLORS, dashed = 0) {
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth, h = cv.clientHeight;
   if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
@@ -443,11 +472,13 @@ function drawLines(cv, series, now, unit, emptyMsg, fixedRange) {
   if (lo < 0 && hi > 0) { ctx.strokeStyle = "#b9bec5"; ctx.beginPath(); ctx.moveTo(padL, Y(0)); ctx.lineTo(w - padR, Y(0)); ctx.stroke(); }
   ctx.fillText(`−${HIST_S} s`, padL, h - 3); ctx.fillText("now", w - padR - 22, h - 3); ctx.fillText(unit, 2, h - 3);
   series.forEach((s, i) => {
-    ctx.strokeStyle = COLORS[i % COLORS.length]; ctx.lineWidth = i === 3 && series.length === 4 ? 2.2 : 1.5;
+    ctx.setLineDash(i >= series.length - dashed ? [6, 4] : []);
+    ctx.strokeStyle = colors[i % colors.length]; ctx.lineWidth = i === 3 && series.length === 4 ? 2.2 : 1.5;
     ctx.beginPath(); let pen = false;
     s.forEach(([t, v]) => { if (v == null) { pen = false; return; } pen ? ctx.lineTo(X(t), Y(v)) : ctx.moveTo(X(t), Y(v)); pen = true; });
     ctx.stroke();
   });
+  ctx.setLineDash([]);
 }
 
 // ------------------------------------------------------------------ cameras (~3 fps)
@@ -620,6 +651,14 @@ $("speed").oninput = () => ($("speed-val").textContent = $("speed").value);
 $("g-open").onclick = () => api("/api/gripper", { action: "open" });
 $("g-close").onclick = () => api("/api/gripper", { action: "close" });
 $("g-move").onclick = () => api("/api/gripper", { action: "move", width_mm: +$("g-w").value, force_n: +$("g-f").value });
+
+$("force-zero").onclick = async () => { if (await api("/api/force/zero")) toast("Force set to zero"); };
+$("force-limit").oninput = () => ($("force-limit").dataset.edited = "1");
+$("force-step").onchange = () => { delete $("force-limit").dataset.edited; renderForce(); };
+$("force-save").onclick = async () => {
+  const step = $("force-step").value, limit_n = +$("force-limit").value;
+  if (await api("/api/force/limit", { step, limit_n })) { delete $("force-limit").dataset.edited; toast(`Force limit for ${FORCE_STEP[step] || step}: ${limit_n} N`); }
+};
 
 $("btn-zfloor").onclick = async () => {
   const z = S && S.tcp_mm ? S.tcp_mm[2] : null;

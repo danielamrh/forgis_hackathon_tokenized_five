@@ -80,6 +80,7 @@ Speed slider at **5 mm/s** for this whole section.
 ## 6 · Gripper (3 min)
 
 - [ ] **Open** → fully open. **Close** (empty) → closes.
+- [ ] **Force limit test:** nothing touches the gripper → **Zero force**. Set the *jog / gripper* limit to 15 N. Jog at 5 mm/s in free air: does it stay green? (If not, raise the limit: that is the noise.) Then the e-stop person holds a soft foam block in the way and you jog against it at 5 mm/s. Pass: arm stops, red message. Set the limit back.
 - [ ] Width 20 mm, force 10 N → **Go** → stops at ~20 mm.
 - [ ] With a plug held by hand between the fingers: width 5 mm, force 20 N → "holding something" shown.
 

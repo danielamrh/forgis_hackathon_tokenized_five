@@ -6,6 +6,7 @@ Safety rules enforced here (not in the browser):
 - z floor: no Cartesian target below limits.z_min (the cell has no workspace box)
 - motion refused while disconnected, data stale, stopped, disabled or in freedrive
 - any motion error -> cell.stop() (best effort) + plain-language error
+- contact force above the step's limit -> cell.stop() (force_guard.py)
 - STOP bypasses everything and calls cell.stop() at once
 """
 
@@ -22,6 +23,7 @@ from datetime import datetime
 from cell_api import CellError
 
 from .config import LOG_DIR, SNAP_DIR, Settings, poses_file, tries_file
+from .force_guard import MAX_LIMIT_N, MIN_LIMIT_N, ForceGuard
 from .geometry import jog_pose, quat_to_rpy_deg
 from .poses import PoseStore
 from .skills import STEPS as SKILL_STEPS
@@ -75,6 +77,8 @@ def plain_error(exc: Exception) -> str:
     name = type(exc).__name__
     if low.startswith("skill failed:"):
         return "Skill failed: " + msg.split(":", 1)[1].strip()
+    if low.startswith("force limit"):
+        return f"Stopped: {msg}."
     if "already recording" in low:
         return "Already recording: stop the current recording first."
     if "not recording" in low:
@@ -124,6 +128,7 @@ class RobotService:
         self.poses = PoseStore(poses_file(settings.mock))
         self.tries = TryLog(tries_file(settings.mock))
         self._busy_label_override: str | None = None   # the skill runner shows its current step here
+        self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip)
         self.skills = SkillRunner(self)
         self._rec: dict = {}
         self._jog: dict = {}
@@ -149,6 +154,8 @@ class RobotService:
                 self._state = st
                 self._last_rx = time.time()
                 self.tries.track_force(self.force_vector(st))
+                if not self.guard.armed:  # during motions the guard reads by itself, faster
+                    self.guard.sample(st)
                 if not self._connected:
                     self.log("system", "connected", "ok")
                 self._connected = True
@@ -255,6 +262,7 @@ class RobotService:
             "force_est_N": [round(v, 2) if v is not None else None for v in force],
             "force_source": "F/T sensor" if bool(wrench) and not all(isnan(v) for v in wrench)
                             else "estimate from motor currents",
+            "force_guard": self.guard.status(),
             "effort": [None if isnan(v) else round(v, 2) for v in effort] if effort else [],
             "poses": self.poses.summary(),
             "try": self.tries.live(),
@@ -332,7 +340,56 @@ class RobotService:
         if self.s.read_only:
             raise Refused(self.READ_ONLY_MSG)
 
-    def _submit(self, who: str, label: str, fn, motion: bool = True) -> None:
+    def _on_force_trip(self, trip: dict) -> None:
+        stopped = trip["stopped"]
+        self.log("force guard", f"{ForceGuard.text(trip)} in {trip['step']}", "arm stopped" if stopped else "error")
+        if not stopped:
+            self.last_error = {"text": "Force limit, but STOP could not reach the cell → use the e-stop!",
+                               "details": ForceGuard.text(trip), "time": time.time()}
+
+    def _guarded(self, fn, step: str):
+        """Run one manual motion with the force guard on."""
+        g = self.guard
+        g.begin(step)
+        try:
+            res = fn()
+        except Exception as e:  # noqa: BLE001
+            trip = g.take_trip()
+            if trip:
+                raise CellError(ForceGuard.text(trip)) from e
+            raise
+        finally:
+            g.end()
+        trip = g.take_trip()
+        if trip:
+            raise CellError(ForceGuard.text(trip))
+        return res
+
+    def zero_force(self, who: str) -> None:
+        """Current force = zero. Sends nothing to the robot, so it also works in monitor mode."""
+        if self._busy:
+            raise Refused(f"Robot is busy: {self.busy}. Zero the force when it has stopped, in free air.")
+        if self.guard.last is None:
+            raise Refused("No force data from the robot.")
+        try:
+            self.guard.tare()
+        except Exception as e:  # noqa: BLE001
+            raise Refused(plain_error(e))
+        self.log(who, "zero force", "ok")
+
+    def set_force_limit(self, who: str, step: str, newton: float) -> float:
+        if step not in self.lim.force_stop_n:
+            raise Refused(f"Unknown step {step}.")
+        if not MIN_LIMIT_N <= newton <= MAX_LIMIT_N:  # also refuses nan
+            raise Refused(f"Force limit must be {MIN_LIMIT_N:.0f} to {MAX_LIMIT_N:.0f} N.")
+        if self._busy:
+            raise Refused(f"Robot is busy: {self.busy}. Change the limit when it has stopped.")
+        self.lim.force_stop_n[step] = float(newton)
+        self.lim.save()
+        self.log(who, f"force limit {step}", f"{newton:.0f} N")
+        return float(newton)
+
+    def _submit(self, who: str, label: str, fn, motion: bool = True, step: str | None = "default") -> None:
         """Run fn on the single motion worker. Returns at once; result/error land in status."""
         self._deny_if_read_only()  # the real guard: nothing reaches the cell in monitor mode
         with self._busy_lock:
@@ -343,7 +400,7 @@ class RobotService:
 
         def run():
             try:
-                res = fn()
+                res = self._guarded(fn, step) if motion and step else fn()
                 self.last_result = {"text": f"{label}: done", "time": time.time()}
                 self.last_error = None
                 self.log(who, label, "done", str(res)[:200])
@@ -487,7 +544,7 @@ class RobotService:
             raise Refused(f"Pose {name} has {len(joints)} joints, the robot {len(names)}: re-teach it.")
         self._check_z(p["tcp_pose"])
         v = max(0.01, min(float(speed or self.lim.max_joint_speed), self.lim.max_joint_speed))
-        self._submit(who, f"go to {name}", lambda: self.cell.move_j(joints, speed=v))
+        self._submit(who, f"go to {name}", lambda: self.cell.move_j(joints, speed=v), step="transfer")
 
     # ------------------------------------------------------------------ skills
     def run_skill(self, who: str, kind: str, end: str | None = None, step: str | None = None) -> None:
@@ -499,7 +556,8 @@ class RobotService:
             raise Refused(f"Unknown step {step}.")
         self._guard_motion()
         label = {"full": "full run", "end": f"end {end}: all steps"}.get(kind, f"skill {step} {end}")
-        self._submit(who, label, lambda: self.skills.run(who, kind, end, step))
+        self._submit(who, label, lambda: self.skills.run(who, kind, end, step),
+                     step=None)  # the runner arms the guard itself, per step
 
     # ------------------------------------------------------------------ recording + teleop
     def _quick(self, who: str, label: str, fn):
@@ -531,7 +589,12 @@ class RobotService:
     def jog_start(self, who: str, gripper_force: float | None = None) -> str:
         self._guard_motion()
         f = None if gripper_force is None else max(3.0, min(40.0, float(gripper_force)))
-        return self._quick(who, "teleop on", lambda: self.cell.jog_start(gripper_force=f))
+        res = self._quick(who, "teleop on", lambda: self.cell.jog_start(gripper_force=f))
+        try:
+            self.guard.tare()  # display only: the guard does not stop teleop
+        except Exception:  # noqa: BLE001  (teleop is on already: the zero can be set with the button)
+            pass
+        return res
 
     def jog_stop(self, who: str) -> str:
         return self._quick(who, "teleop off", self.cell.jog_stop)
@@ -602,4 +665,5 @@ class RobotService:
             except Exception:  # noqa: BLE001
                 pass
         self._running = False
+        self.guard.shutdown()
         self._worker.shutdown(wait=False, cancel_futures=True)

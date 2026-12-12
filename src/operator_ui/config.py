@@ -49,13 +49,20 @@ class Limits:
     max_jog_deg: float = 5.0
     z_min: float | None = None        # m, base frame. The cell has NO workspace box: this is our floor.
     stale_s: float = 0.5              # robot data older than this disables motion
+    # Contact force (N, above the free-air zero) that stops the arm, per step. START VALUES: tune on the robot.
+    # "default" = jog and gripper, "transfer" also covers "go to pose". See force_guard.py.
+    force_stop_n: dict = field(default_factory=lambda: {
+        "default": 30.0, "grasp": 30.0, "extract": 40.0, "transfer": 40.0, "align": 30.0, "insert": 15.0,
+        "verify": 40.0})
 
     @classmethod
     def load(cls) -> "Limits":
         lim = cls()
         if LIMITS_FILE.is_file():
             for k, v in json.loads(LIMITS_FILE.read_text()).items():
-                if hasattr(lim, k):
+                if k == "force_stop_n":
+                    lim.force_stop_n.update(v)
+                elif hasattr(lim, k):
                     setattr(lim, k, v)
         return lim
 
