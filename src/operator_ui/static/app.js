@@ -66,7 +66,7 @@ const READ_ONLY = "Monitor mode: read-only (restart without --monitor to control
 function motionBlock({ needReady = true } = {}) {
   if (!wsOk || !S) return "UI backend not connected.";
   if (S.read_only) return READ_ONLY;
-  if (!S.lock.you_are_driver) return S.lock.driver_name ? `View only: ${S.lock.driver_name} is driving.` : "Take control first.";
+  if (!S.lock.you_are_driver) return S.lock.driver_name ? `View only: ${S.lock.driver_name} is driving.` : "Take control to use this.";
   const code = S.status.code;
   if (code === "disconnected") return "No connection to the cell.";
   if (code === "stale") return "Robot data is stale.";
@@ -79,10 +79,19 @@ function motionBlock({ needReady = true } = {}) {
 function driverBlock() {
   if (!wsOk || !S) return "UI backend not connected.";
   if (S.read_only) return READ_ONLY;
-  if (!S.lock.you_are_driver) return S.lock.driver_name ? `View only: ${S.lock.driver_name} is driving.` : "Take control first.";
+  if (!S.lock.you_are_driver) return S.lock.driver_name ? `View only: ${S.lock.driver_name} is driving.` : "Take control to use this.";
   return null;
 }
 
+// Red is for real problems (stopped, no connection, stale data). "Take control first" or "motors off" is a
+// precondition: shown neutral with a lock, once per card.
+const PRECONDITION = /^(Take control|View only|Monitor mode|Motors are off|Freedrive is on|Robot is busy|Teleop is)/;
+function tintReasons() {
+  $$(".reason").forEach((el) => {
+    const t = el.textContent.trim();
+    el.classList.toggle("lock", !!t && PRECONDITION.test(t));
+  });
+}
 function setDisabled(els, reason) {
   els.forEach((el) => { el.disabled = !!reason; el.title = reason || el.dataset.tip || ""; });
 }
@@ -108,6 +117,7 @@ function render() {
   renderSkills();
   renderRecord();
   renderDemo();
+  tintReasons();
   drawPlots();
   if (S.last_error && S.last_error.time !== render.lastErrT) {
     render.lastErrT = S.last_error.time;
@@ -168,6 +178,7 @@ function renderTop() {
     : L.driver_name ? `View only · ${L.driver_name} drives` : "No driver";
   $("btn-take").classList.toggle("hidden", L.you_are_driver || S.read_only);
   $("btn-take").textContent = L.driver_name ? "Take over…" : "Take control";
+  $("btn-take").classList.toggle("cta", !L.driver_name);   // the one thing to do first: make it obvious
   $("btn-release").classList.toggle("hidden", !L.you_are_driver);
 
   // ---- the action needed now sits next to the state (no extra banner row)
@@ -201,8 +212,8 @@ function renderCell() {
   const g = S.gripper || {};
   $$(".g-width").forEach((el) => (el.textContent = fmt(g.width_mm)));
   $$(".g-grip").forEach((el) => (el.textContent = g.grip_detected ? "holding something" : "empty"));
-  $$(".force-src").forEach((el) => (el.textContent = S.force_est_N && S.force_est_N[0] != null
-    ? `source: ${S.force_source}` : "force: not available"));
+  $$(".force-src").forEach((el) => (el.textContent = S.fingertip && S.fingertip.available ? "measured at the fingertips"
+    : S.force_est_N && S.force_est_N[0] != null ? `source: ${S.force_source}` : "force: not available"));
 
   const lim = S.limits;
   const maxMm = Math.round(lim.max_lin_speed * 1000);
@@ -228,12 +239,23 @@ const FORCE_STEP = { default: "jog / gripper", transfer: "transfer / go to pose"
 function renderForce() {
   const g = S.force_guard;
   if (!g) return;
+  const measured = !!(S.fingertip && S.fingertip.available);
+  // measured push/pull first in every force card; the estimate shrinks to one secondary line
+  if (measured) $$(".pp-gauge").forEach((pp) => {
+    const fg = pp.parentNode.querySelector(".force-gauge");
+    if (fg && fg.compareDocumentPosition(pp) & Node.DOCUMENT_POSITION_FOLLOWING) fg.before(pp);
+  });
+  $$(".force-gauge").forEach((el) => el.classList.toggle("secondary", measured));
   const full = g.limit_n * 1.3, pct = (v) => `${Math.min(100, (100 * v) / full).toFixed(1)}%`;
   const t = g.last_trip, fresh = t && t.age_s < 8;
   const who = g.armed ? FORCE_STEP[g.step] || g.step : S.jog.on || S.read_only ? "display only, does not stop the arm" : "idle";
   const msg = !fresh ? "" : `<div class="force-trip">${t.stopped ? "■ Arm stopped" : "STOP FAILED: use the e-stop"} · ${esc(t.text)} · ${esc(FORCE_STEP[t.step] || t.step)}</div>`;
-  const html = `<div class="fg-head"><b class="fg-${g.level}">${g.contact_n == null ? "–" : fmt(g.contact_n, 0)} N · ${FORCE_WORD[g.level]}</b>`
-    + `<span class="muted">limit ${fmt(g.limit_n, 0)} N · ${esc(who)} · force stops: ${g.trips}</span></div>`
+  const head = measured
+    ? `<div class="fg-head"><span class="fg-name">Safety stop · contact estimate (motor currents)</span><b class="fg-${g.level}">${g.contact_n == null ? "–" : fmt(g.contact_n, 0)} N · ${FORCE_WORD[g.level]}</b>`
+      + `<span class="muted">stops at ${fmt(g.limit_n, 0)} N · ${esc(who)} · stops so far: ${g.trips}</span></div>`
+    : `<div class="fg-head"><b class="fg-${g.level}">${g.contact_n == null ? "–" : fmt(g.contact_n, 0)} N · ${FORCE_WORD[g.level]}</b>`
+      + `<span class="muted">limit ${fmt(g.limit_n, 0)} N · ${esc(who)} · force stops: ${g.trips}</span></div>`;
+  const html = head
     + `<div class="fg-bar"><div class="fg-fill fg-bg-${g.level}" style="width:${pct(g.contact_n || 0)}"></div>`
     + `<span class="fg-mark warn" style="left:${pct(g.warn_n)}"></span><span class="fg-mark stop-at" style="left:${pct(g.limit_n)}"></span></div>${msg}`;
   $$(".force-gauge").forEach((el) => setHtml(el, html));
@@ -299,17 +321,17 @@ function renderPushPull() {
     const scale = Math.max(PP_SCALE_MIN, Math.ceil(Math.max(0, ...recent) / 10) * 10);
     const half = Math.min(50, (50 * Math.abs(v)) / scale);
     const dir = Math.abs(v) < 0.5 ? "none" : v > 0 ? "push" : "pull";
-    const word = dir === "none" ? "≈ 0" : dir === "push" ? `PUSH ${fmt(v, 1)} N` : `PULL ${fmt(-v, 1)} N`;
+    const word = dir === "none" ? `${fmt(Math.abs(v), 1)} N <small>no push / pull</small>` : dir === "push" ? `PUSH ${fmt(v, 1)} N` : `PULL ${fmt(-v, 1)} N`;
     const fill = dir === "push" ? `left:50%;width:${half}%` : `left:${50 - half}%;width:${half}%`;
     const pushes = hist.map((h) => h.pp ?? 0);
     const pk = { push: Math.max(0, ...pushes), pull: Math.min(0, ...pushes) };
-    html = `<div class="pp-head"><b class="pp-${dir}">${word}</b>`
-      + `<span class="muted">measured · RG2-FT fingertips · ${fmt(ft.rate_hz, 0)} Hz · grip ${fmt(ft.grip_n, 0)} N`
-      + ` · ${ft.calibrated ? "calibrated" : '<span class="warn-inline">direction not calibrated</span>'}`
-      + `${ft.zeroed ? "" : ' · <span class="warn-inline">not zeroed</span>'}</span></div>`
+    const chips = `<span class="fchip ok">measured</span>`
+      + (ft.calibrated ? "" : `<span class="fchip warn" title="Calibrate direction: grip the cable and pull it by hand">direction not calibrated</span>`)
+      + (ft.zeroed ? "" : `<span class="fchip warn" title="Zero push/pull while the part is held still">not zeroed</span>`);
+    html = `<div class="pp-head"><b class="pp-${dir}">${word}</b><span class="fchips">${chips}</span></div>`
       + `<div class="pp-bar"><span class="pp-label l">◀ pull</span><span class="pp-label r">push ▶</span>`
       + `<div class="pp-fill pp-bg-${dir}" style="${fill}"></div><span class="pp-zero"></span></div>`
-      + `<div class="pp-foot muted"><span>−${scale} N</span><span>10 s peaks: pull ${fmt(-pk.pull, 1)} N · push ${fmt(pk.push, 1)} N</span><span>+${scale} N</span></div>`
+      + `<div class="pp-foot muted"><span>−${scale} N</span><span>10 s peaks: pull ${fmt(-pk.pull, 1)} N · push ${fmt(pk.push, 1)} N · grip ${fmt(ft.grip_n, 0)} N</span><span>+${scale} N</span></div>`
       + `<div class="row pp-actions"><button class="btn small pp-zero-btn" title="Part held, not pushed or pulled">Zero push/pull</button>`
       + `<button class="btn small pp-cal-btn" title="Grip the cable, then pull it by hand for 3 s">Calibrate direction…</button>`
       + `<button class="btn small pp-flip-btn" title="A push shows as pull (or the other way round): invert">Flip push ⇄ pull</button></div>`;
@@ -319,8 +341,16 @@ function renderPushPull() {
   $$(".grip-src").forEach((el) => (el.textContent = ft.available ? "(measured, fingertips)" : "(not available)"));
 }
 
+// Where the counters come from, in words (the jury must not mistake simulated runs for real ones).
+function statsSource(c) {
+  const n = c.tries ?? 0;
+  if (!n) return "No runs logged yet.";
+  return S.mock ? `Simulated: ${n} run${n > 1 ? "s" : ""} on the mock robot, not the real cell`
+    : `Real robot: ${n} logged run${n > 1 ? "s" : ""}${n < 10 ? " (small sample)" : ""}`;
+}
 function renderLog() {
   const c = S.counters || {};
+  $$(".stats-src").forEach((e) => (e.textContent = statsSource(c)));
   $("c-tries").textContent = c.tries ?? 0;
   $("c-succ").textContent = c.successes ?? 0;
   $("c-rate").textContent = c.success_rate == null ? "–" : `${c.success_rate}%`;
@@ -423,7 +453,12 @@ function currentText(sk) {
   if (sk.result === "success") return { big: "✓ Success", sub: sk.name };
   if (sk.result === "failed") { const last = (sk.events || []).slice(-1)[0]; return { big: "✗ Failed", sub: last ? last.text : "" }; }
   if (sk.result === "stopped") return { big: "■ Stopped", sub: "STOP pressed: run aborted" };
-  return { big: "Ready", sub: "Press Start to run the full task." };
+  // idle: the robot's own state wins (never "Ready" while the motors are off or the arm is stopped)
+  const st = S.status || {};
+  if (st.code && st.code !== "ready") return { big: st.text, sub: st.next, level: st.level };
+  if (S.read_only) return { big: "Ready", sub: "Watching only: start runs from the control UI." };
+  if (!S.lock.you_are_driver) return { big: "Ready", sub: "Take control, then press Start." };
+  return { big: "Ready to run", sub: "Press Start to run the full task." };
 }
 
 function renderSkills() {
@@ -468,7 +503,7 @@ function renderDemo() {
   const sk = S.skill || {};
   const ct = currentText(sk);
   $("demo-step").textContent = ct.big;
-  $("demo-step").className = "demo-step " + (sk.running ? "run" : sk.result || "");
+  $("demo-step").className = "demo-step " + (sk.running ? "run" : sk.result || (ct.level && ct.level !== "green" ? `lvl-${ct.level}` : ""));
   $("demo-sub").textContent = ct.sub;
   setHtml($("demo-chips"), traceHtml(sk.plan));
   setHtml($("demo-events"), eventsHtml((sk.events || []).filter((e) => e.kind !== "info").slice(-4), ""));
@@ -477,6 +512,7 @@ function renderDemo() {
   $$(".d-succ").forEach((e) => (e.textContent = c.successes ?? 0));
   $$(".d-rec").forEach((e) => (e.textContent = (c.recoveries ?? 0) + (c.retries ?? 0)));
   $$(".d-cycle").forEach((e) => (e.textContent = c.mean_cycle_s == null ? "–" : fmt(c.mean_cycle_s)));
+  $$(".stats-src").forEach((e) => (e.textContent = statsSource(c)));
   const reason = motionBlock();
   setDisabled([$("demo-start")], reason);
   $("demo-start").textContent = sk.running ? "Running…" : "▶ Start";
@@ -617,12 +653,16 @@ function camLoop() {
 const SHARED_PANELS = ["pos-panel", "jog-panel", "grip-panel"];
 function placeSharedPanels(name) {
   const els = SHARED_PANELS.map((id) => $(id));
+  $("jog-panel").classList.toggle("rm-collapsible", name === "remote");   // on Remote, jog is the secondary "fine adjust"
   if (name === "remote") els.forEach((el) => $("rm-manual").appendChild(el));
   else if (name === "cell") {
     const anchor = document.querySelector("#screen-cell .log-panel");
     els.forEach((el) => anchor.parentNode.insertBefore(el, anchor));
   }
 }
+$("jog-panel").querySelector("h3").addEventListener("click", () => {
+  if ($("jog-panel").classList.contains("rm-collapsible")) $("jog-panel").classList.toggle("open");
+});
 function showTab(name) {
   placeSharedPanels(name);
   document.body.classList.toggle("demo-mode", name === "demo");

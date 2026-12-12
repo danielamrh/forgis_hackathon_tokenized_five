@@ -286,7 +286,6 @@ window.addEventListener("c06-status", () => {
     else if (S.last_error) { sentGo = false; }
   }
   const t = S.tcp_mm || [];
-  $("rm-tcp").textContent = t.length ? `x ${fmt(t[0])} · y ${fmt(t[1])} · z ${fmt(t[2])} mm` : "–";
   $("rm-joints").textContent = (S.joints_deg || []).map((v, i) => `J${i + 1} ${fmt(v, 0)}°`).join("  ");
   const tp = targetPose();
   $("rm-target").textContent = dirty ? `x ${fmt(tp[0] * 1000)} · y ${fmt(tp[1] * 1000)} · z ${fmt(tp[2] * 1000)} mm` : "follows the tool";
