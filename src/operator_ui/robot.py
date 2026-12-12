@@ -145,7 +145,8 @@ class RobotService:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self._log_path = LOG_DIR / f"actions_{datetime.now():%Y%m%d}.csv"
         threading.Thread(target=self._poll_state, name="state", daemon=True).start()
-        threading.Thread(target=self._poll_cameras, name="cameras", daemon=True).start()
+        for cam in settings.cameras:  # one thread per camera: a slow one (cam2, 1920x1200) must not slow the others
+            threading.Thread(target=self._poll_camera, args=(cam,), name=f"camera-{cam}", daemon=True).start()
 
     # ------------------------------------------------------------------ polling
     def _poll_state(self):
@@ -187,15 +188,14 @@ class RobotService:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _poll_cameras(self):
+    def _poll_camera(self, cam: str):
         period = 1.0 / self.s.camera_fps
+        c = self._cams[cam]
         while self._running:
             t0 = time.time()
-            for cam in self.s.cameras:
-                c = self._cams[cam]
-                if not self._connected:
-                    c["error"] = "No connection"
-                    continue
+            if not self._connected:
+                c["error"] = "No connection"
+            else:
                 try:
                     c["jpg"] = self.cell.image(cam)
                     c["t"] = time.time()

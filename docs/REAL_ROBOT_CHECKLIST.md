@@ -32,7 +32,7 @@ cd C:\Users\daith\forgis_hackathon_tokenized_five; .venv\Scripts\python -m src.o
 |---|---|---|
 | [ ] Tool position plausible | X/Y/Z change when someone moves the arm by hand (freedrive) | |
 | [ ] Wrist camera (cam1) | live image, updates ~3×/s | rotated ~90°: known |
-| [ ] Fixed camera (cam3) | live image | known: not started → ask staff, not a blocker |
+| [ ] Overhead camera (cam2) | live image of the whole board | 1920x1200, updates a bit slower |
 | [ ] Force plot | Fz moves by several N when E-stop person presses on the gripper | **this decides if force-guarded insert can work** |
 | [ ] Force resting offset | write down Fx/Fy/Fz at rest (expected ≈ 0.7 / −2.2 / −4.7 N) | peak force is tared at try start |
 | [ ] Gripper width | plausible mm value | |
@@ -130,6 +130,6 @@ Watch the step chips and the events list. After each step: was it right? If not 
 - [ ] Force resting offset, peak force of a good insert, peak force of a jam
 - [ ] Which steps worked, which failed and why (step + one sentence)
 - [ ] Mean cycle time and success rate after the full runs (Log tab)
-- [ ] Anything to ask staff (cam3, SpaceMouse, workspace box, SFP vs. LC for Port A)
+- [ ] Anything to ask staff (SpaceMouse, workspace box, SFP vs. LC for Port A)
 
-Known limits of the current version: locate/align use taught poses only (no vision), verify does not tug automatically, extract has no latch handling, cam3 not started, no SpaceMouse on the cell yet. Holders on rotatable bases: re-teach the start poses whenever a holder is turned or moved.
+Known limits of the current version: locate/align use taught poses only (no vision), verify does not tug automatically, extract has no latch handling, no SpaceMouse on the cell yet. Holders on rotatable bases: re-teach the start poses whenever a holder is turned or moved.

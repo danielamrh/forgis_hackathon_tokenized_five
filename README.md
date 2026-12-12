@@ -2,7 +2,7 @@
 
 Forgis x NVIDIA Physical AI Hackathon, Schlieren, 12–13 Dec 2026. Challenge **C02 Cable Insertion**.
 
-**Cell C-06:** UFactory 850 + OnRobot RG2-FT (beta), wrist camera + fixed cam3.
+**Cell C-06:** UFactory 850 + OnRobot RG2-FT (beta), wrist camera (cam1) + fixed overhead camera (cam2).
 
 **Task:** pull both cable ends (LC duplex end, SC duplex end) out of the start holders and insert them into **Port A** (network card / SFP cage) and **Port B** (SC duplex adapter on rail). Pass = fully seated and stays in when tugged.
 

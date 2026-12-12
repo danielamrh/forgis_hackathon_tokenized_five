@@ -84,8 +84,8 @@ class Settings:
     foxglove_port: int = 8765
     address: str = ""
     token: str = ""
-    cameras: list[str] = field(default_factory=lambda: ["cam1", "cam3"])
-    camera_labels: dict[str, str] = field(default_factory=lambda: {"cam1": "Wrist (cam1)", "cam3": "Fixed (cam3)"})
+    cameras: list[str] = field(default_factory=lambda: ["cam1", "cam2"])
+    camera_labels: dict[str, str] = field(default_factory=lambda: {"cam1": "Wrist (cam1)", "cam2": "Overhead (cam2)"})
     state_hz: float = 10.0
     camera_fps: float = 3.0
     limits: Limits = field(default_factory=Limits.load)

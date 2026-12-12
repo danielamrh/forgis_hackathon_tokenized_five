@@ -10,7 +10,7 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
 - Commands: move_j, move_l, move_c, stop, enable, recover, freedrive, servo, servo_pose (not in the client yet), jog. No calibrate.
 - State 125 Hz, servo 100 Hz. `state()["mode"]`: "ready", "disabled", "freedrive", "protective_stop", e-stop text. Moves block; stop() works from another thread (one ZMQ socket per call, thread-safe).
 - `state()["wrench"]` is NaN. Force estimate from motor currents: `state()["extras"]["estimated_tcp_wrench_0..5"]`.
-- Cameras: cam1 = wrist (1280x720, rotated ~90°). cam3 = fixed, camera node not started (ask staff).
+- Cameras: cam1 = wrist (1280x720, rotated ~90°). cam2 = fixed overhead Basler ace USB3 (1920x1200, ~0.5 MB JPEG, slower to fetch), sees the whole board. There is no cam3 on this cell (the overview PDF's name was wrong).
 - **No workspace box** on this cell: nothing stops the tool hitting the table except our own z floor (`configs/limits.json`, `z_min`).
 - Foxglove: `ws://<cell>:8765`, layout in ForgisX/Hackathon-NvidiaxForgis-December `foxglove/cell_layout.json` (cams, 3D, robot_status, hand-eye calibration buttons). Its buttons bypass our UI's controller lock: developers only.
 - No SpaceMouse/DualShock on the Jetson yet (jog_start refused).
