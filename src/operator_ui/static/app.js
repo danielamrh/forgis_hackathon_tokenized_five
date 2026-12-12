@@ -120,6 +120,8 @@ function renderTop() {
   $("f-try").classList.toggle("hidden", !S.try);
   if (S.try) $("f-try").textContent = `TRY ${S.try.elapsed_s.toFixed(0)} s`;
   $("now").textContent = S.busy ? S.busy : (st.code === "ready" ? "idle" : st.text);
+  const nxt = nextStepText(S.skill);
+  $("next").textContent = nxt || (st.code === "ready" ? "—" : st.next);
 
   const L = S.lock;
   $("driver-text").textContent = L.you_are_driver ? `You are driving (${myName})`
@@ -253,6 +255,51 @@ const STEP_LABEL = { locate: "Locating", grasp: "Grasping", extract: "Pulling ou
                      align: "Aligning", insert: "Inserting", verify: "Verifying" };
 let skEnd = "A";
 
+// Program trace: the plan as readable pseudocode, current line live. Badges say honestly what each step
+// really does today (baseline on taught poses vs. the planned vision/force version).
+const STEP_CALL = { locate: (e) => `locate(board, end_${e})`, grasp: (e) => `grasp(start_${e})`,
+                    extract: (e) => `extract(start_${e})`, transfer: (e) => `transfer(→ port_${e})`,
+                    align: (e) => `align(port_${e})`, insert: (e) => `insert(port_${e})`, verify: (e) => `verify(port_${e})` };
+const STEP_BADGE = {
+  locate: { cls: "vision", text: "taught poses · vision next", tip: "Uses the taught poses. ArUco + rail constraint is planned." },
+  align: { cls: "vision", text: "taught pose · servoing next", tip: "No wrist-camera servoing yet: goes to the taught approach pose." },
+  verify: { cls: "partial", text: "release + retreat · tug manual", tip: "Opens and retreats. The automatic force tug test is not built yet." },
+  extract: { cls: "partial", text: "straight up only", tip: "Pulls straight up: assumes vertical holders, no latch handling yet." },
+};
+const MARK = { pending: " ", active: "▶", done: "✓", failed: "✗", skipped: "–" };
+
+function traceHtml(plan, { badges = true } = {}) {
+  if (!plan || !plan.length) return `<div class="trace-empty muted">No program yet. Start a step or a full run.</div>`;
+  const ends = [...new Set(plan.map((p) => p.end))];
+  const mock = S && S.mock ? `<span class="badge mock">MOCK cell</span>` : "";
+  let html = `<div class="trace-head"><code>run(${plan.length > 7 ? "end_A, end_B" : `end_${plan[0].end}`})</code>${mock}</div>`;
+  html += `<div class="trace-ends ${ends.length > 1 ? "two" : ""}">`;
+  ends.forEach((e) => {
+    html += `<div class="trace-end">`;
+    if (ends.length > 1) html += `<div class="trace-block"><code># end ${e}: ${e === "A" ? "LC → Port A" : "SC → Port B"}</code></div>`;
+    plan.filter((p) => p.end === e).forEach((p) => {
+      const b = STEP_BADGE[p.step];
+      const badge = badges && b ? `<span class="badge ${b.cls}" title="${esc(b.tip)}">${esc(b.text)}</span>` : "";
+      const tries = p.attempt > 1 ? `<span class="try-n">try ${p.attempt}</span>` : "";
+      // a recovery stays visible as a branch; the live reason only while the step runs (or failed)
+      let note = "";
+      if (p.recovery) note += `<div class="trace-note recovery">↳ ${esc(p.recovery)}</div>`;
+      if (p.note && p.note !== p.recovery && (p.state === "active" || p.state === "failed"))
+        note += `<div class="trace-note ${p.note_kind}">  ${esc(p.note)}</div>`;
+      html += `<div class="trace-line ${p.state}"><span class="mark">${MARK[p.state] || " "}</span>`
+        + `<code>${esc(STEP_CALL[p.step] ? STEP_CALL[p.step](p.end) : p.step)}</code>${tries}${badge}</div>${note}`;
+    });
+    html += `</div>`;
+  });
+  return html + `</div>`;
+}
+
+function nextStepText(sk) {
+  if (!sk || !sk.running) return null;
+  const nxt = (sk.plan || []).find((p) => p.state === "pending");
+  return nxt ? `${STEP_LABEL[nxt.step] || nxt.step} · End ${nxt.end}` : "finish";
+}
+
 function chipsHtml(plan) {
   if (!plan || !plan.length) return "";
   const ends = [...new Set(plan.map((p) => p.end))];
@@ -266,7 +313,9 @@ function eventsHtml(evts, empty = "No run yet.") {
 function currentText(sk) {
   if (sk.running && sk.current) {
     const c = sk.current;
-    return { big: `${STEP_LABEL[c.step] || c.step} · End ${c.end}`, sub: c.attempt > 1 ? `attempt ${c.attempt}` : `${sk.name} · ${fmt(sk.elapsed_s, 0)} s` };
+    const nx = nextStepText(sk);
+    return { big: `${STEP_LABEL[c.step] || c.step} · End ${c.end}`,
+             sub: (c.attempt > 1 ? `attempt ${c.attempt}` : `${fmt(sk.elapsed_s, 0)} s`) + (nx ? `  ·  next: ${nx}` : "") };
   }
   if (sk.result === "success") return { big: "✓ Success", sub: sk.name };
   if (sk.result === "failed") { const last = (sk.events || []).slice(-1)[0]; return { big: "✗ Failed", sub: last ? last.text : "" }; }
@@ -287,7 +336,7 @@ function renderSkills() {
   $("sk-name").textContent = sk.name || "";
   const ct = currentText(sk);
   $("sk-current").textContent = ct.big + (ct.sub ? `  ·  ${ct.sub}` : "");
-  setHtml($("sk-chips"), chipsHtml(sk.plan));
+  setHtml($("sk-chips"), traceHtml(sk.plan));
   setHtml($("sk-events"), eventsHtml(sk.events));
 }
 
@@ -318,7 +367,7 @@ function renderDemo() {
   $("demo-step").textContent = ct.big;
   $("demo-step").className = "demo-step " + (sk.running ? "run" : sk.result || "");
   $("demo-sub").textContent = ct.sub;
-  setHtml($("demo-chips"), chipsHtml(sk.plan));
+  setHtml($("demo-chips"), traceHtml(sk.plan));
   setHtml($("demo-events"), eventsHtml((sk.events || []).filter((e) => e.kind !== "info").slice(-4), ""));
   const c = S.counters || {};
   $$(".d-tries").forEach((e) => (e.textContent = c.tries ?? 0));

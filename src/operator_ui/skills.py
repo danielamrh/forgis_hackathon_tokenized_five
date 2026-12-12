@@ -226,6 +226,13 @@ class SkillRunner:
         self.recoveries = 0
 
     def event(self, text: str, kind: str = "info"):
+        # the latest reason is also shown on the step's line in the program trace
+        active = next((p for p in self.plan if p["state"] == "active"), None)
+        if active is not None:
+            active["note"] = text
+            active["note_kind"] = kind
+            if kind == "recovery":  # kept separately: later info messages must not hide a recovery
+                active["recovery"] = text
         self.events.append({"t": time.strftime("%H:%M:%S"), "text": text, "kind": kind})
         self.events = self.events[-40:]
         self.robot.log("skill", text, kind)
@@ -246,10 +253,14 @@ class SkillRunner:
 
     def make_plan(self, kind: str, end: str | None, step: str | None) -> list[dict]:
         if kind == "full":
-            return [{"end": e, "step": s, "state": "pending", "attempt": 0} for e in ("A", "B") for s in STEPS]
+            return [self._item(e, s) for e in ("A", "B") for s in STEPS]
         if kind == "end":
-            return [{"end": end, "step": s, "state": "pending", "attempt": 0} for s in STEPS]
-        return [{"end": end, "step": step, "state": "pending", "attempt": 0}]
+            return [self._item(end, s) for s in STEPS]
+        return [self._item(end, step)]
+
+    @staticmethod
+    def _item(end: str, step: str) -> dict:
+        return {"end": end, "step": step, "state": "pending", "attempt": 0, "note": "", "note_kind": "", "recovery": ""}
 
     def run(self, who: str, kind: str, end: str | None = None, step: str | None = None) -> str:
         """Blocking; called on the robot's motion worker (busy is held for the whole run)."""

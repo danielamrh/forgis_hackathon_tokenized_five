@@ -47,7 +47,8 @@
   <button class="tab" data-tab="record">Record</button>
   <button class="tab" data-tab="log">Log</button>
   <button class="tab demo-tab" data-tab="demo">▶ Demo</button>
-  <span class="now-next"><span class="muted">Now:</span> <b id="now">–</b></span>
+  <span class="now-next"><span class="muted">Now:</span> <b id="now">–</b>
+    <span class="muted next-label">Next:</span> <b id="next">–</b></span>
 </nav>
 
 <!-- ================================================================ CELL -->
@@ -293,7 +294,7 @@
     <div class="panel">
       <h3>State machine <span class="muted" id="sk-name"></span></h3>
       <div class="big-step" id="sk-current">Idle</div>
-      <div class="chips" id="sk-chips"></div>
+      <div class="trace" id="sk-chips"></div>
       <h3 class="sub">Events &amp; recoveries</h3>
       <ul class="events" id="sk-events"><li class="muted">No run yet.</li></ul>
     </div>
@@ -354,7 +355,7 @@
   <section class="demo-main">
     <div class="demo-step" id="demo-step">Ready</div>
     <div class="demo-sub" id="demo-sub">Press Start to run the full task.</div>
-    <div class="chips demo-chips" id="demo-chips"></div>
+    <div class="trace demo-trace" id="demo-chips"></div>
     <div class="demo-grid">
       <div class="cam" data-cam="cam1">
         <div class="cam-head"><span class="cam-title">Wrist (cam1)</span><button class="btn small snap hidden" data-cam="cam1">Snapshot</button></div>

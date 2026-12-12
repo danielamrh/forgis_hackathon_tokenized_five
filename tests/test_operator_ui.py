@@ -366,3 +366,13 @@ def test_spiral_only_advances_after_a_jam():
     from src.operator_ui.skills import spiral_offset
     assert spiral_offset(1, 0.5) == (0.0, 0.0)
     assert spiral_offset(2, 0.5) == (0.0005, 0.0)
+
+
+def test_trace_notes_attach_to_their_step(env):
+    c, cell, _ = env
+    seeded(c, cell)
+    s = run_and_wait(c, kind="end", end="A")
+    insert_a = next(p for p in s["skill"]["plan"] if p["step"] == "insert")
+    locate = next(p for p in s["skill"]["plan"] if p["step"] == "locate")
+    assert "spiral" in insert_a["note"] or "force limit" in insert_a["note"]
+    assert "taught poses" in locate["note"]
