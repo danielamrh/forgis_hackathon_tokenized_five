@@ -12,7 +12,8 @@ let myName = localStorage.getItem("c06_name") || "";
 let S = null;            // latest status from the backend
 let wsOk = false;
 let stepLin = 5, stepRot = 1;
-let plotKind = "contact";  // contact | force | effort
+let plotKind = "contact";  // pushpull | contact | force | effort
+let ppAutoSwitched = false;   // switch the plot to Push / Pull once when measured fingertip data shows up
 let toastTimer = null;
 let wizardOpen = false;
 const HIST_S = 10;
@@ -54,7 +55,9 @@ function connectWs() {
 function pushHistory() {
   if (!S || !S.connected) return;
   const now = Date.now() / 1000;
-  hist.push({ t: now, f: S.force_est_N || [], e: S.effort || [], g: S.force_guard || {}, w: S.gripper ? S.gripper.width_mm : null });
+  const ft = S.fingertip || {};
+  hist.push({ t: now, f: S.force_est_N || [], e: S.effort || [], g: S.force_guard || {}, w: S.gripper ? S.gripper.width_mm : null,
+              pp: ft.available ? ft.push_pull_n : null, grip: ft.available ? ft.grip_n : null });
   while (hist.length && now - hist[0].t > HIST_S) hist.shift();
 }
 
@@ -99,6 +102,7 @@ function render() {
   renderTop();
   renderCell();
   renderForce();
+  renderPushPull();
   renderTeach();
   renderLog();
   renderSkills();
@@ -250,6 +254,44 @@ function renderTeach() {
   $("goto-reason").textContent = (S.poses || []).length ? (gotoReason || "") : "";
 }
 
+// Measured push (+) / pull (-) from the RG2-FT fingertips: a bar with zero in the middle.
+const PP_SCALE_MIN = 20;  // N at the ends of the bar (grows if the force gets bigger)
+function renderPushPull() {
+  const ft = S.fingertip;
+  if (!ft) return;
+  if (ft.available && !ppAutoSwitched) {
+    ppAutoSwitched = true;
+    const b = document.querySelector('.plot-kind button[data-v="pushpull"]');
+    if (b) b.click();
+  }
+  let html;
+  if (!ft.available) {
+    html = `<div class="pp-head"><b>Push / Pull</b><span class="muted">fingertip sensors: ${esc(ft.error || "not available")}</span></div>`;
+  } else {
+    const v = ft.push_pull_n ?? 0;
+    const recent = hist.map((h) => Math.abs(h.pp ?? 0));
+    const scale = Math.max(PP_SCALE_MIN, Math.ceil(Math.max(0, ...recent) / 10) * 10);
+    const half = Math.min(50, (50 * Math.abs(v)) / scale);
+    const dir = Math.abs(v) < 0.5 ? "none" : v > 0 ? "push" : "pull";
+    const word = dir === "none" ? "≈ 0" : dir === "push" ? `PUSH ${fmt(v, 1)} N` : `PULL ${fmt(-v, 1)} N`;
+    const fill = dir === "push" ? `left:50%;width:${half}%` : `left:${50 - half}%;width:${half}%`;
+    const pushes = hist.map((h) => h.pp ?? 0);
+    const pk = { push: Math.max(0, ...pushes), pull: Math.min(0, ...pushes) };
+    html = `<div class="pp-head"><b class="pp-${dir}">${word}</b>`
+      + `<span class="muted">measured · RG2-FT fingertips · ${fmt(ft.rate_hz, 0)} Hz · grip ${fmt(ft.grip_n, 0)} N`
+      + ` · ${ft.calibrated ? "calibrated" : '<span class="warn-inline">direction not calibrated</span>'}`
+      + `${ft.zeroed ? "" : ' · <span class="warn-inline">not zeroed</span>'}</span></div>`
+      + `<div class="pp-bar"><span class="pp-label l">◀ pull</span><span class="pp-label r">push ▶</span>`
+      + `<div class="pp-fill pp-bg-${dir}" style="${fill}"></div><span class="pp-zero"></span></div>`
+      + `<div class="pp-foot muted"><span>−${scale} N</span><span>10 s peaks: pull ${fmt(-pk.pull, 1)} N · push ${fmt(pk.push, 1)} N</span><span>+${scale} N</span></div>`
+      + `<div class="row pp-actions"><button class="btn small pp-zero-btn" title="Part held, not pushed or pulled">Zero push/pull</button>`
+      + `<button class="btn small pp-cal-btn" title="Grip the cable, then pull it by hand for 3 s">Calibrate direction…</button></div>`;
+  }
+  $$(".pp-gauge").forEach((el) => setHtml(el, html));
+  $$(".grip-n").forEach((el) => (el.textContent = ft.available ? fmt(ft.grip_n, 1) : "–"));
+  $$(".grip-src").forEach((el) => (el.textContent = ft.available ? "(measured, fingertips)" : "(not available)"));
+}
+
 function renderLog() {
   const c = S.counters || {};
   $("c-tries").textContent = c.tries ?? 0;
@@ -269,6 +311,8 @@ function renderLog() {
     $("try-elapsed").textContent = fmt(T.elapsed_s);
     $("try-step").textContent = T.step || "–";
     $("try-peak").textContent = fmt(T.peak_force_n);
+    $("try-push").textContent = T.peak_push_n == null ? "–" : fmt(T.peak_push_n);
+    $("try-pull").textContent = T.peak_pull_n == null ? "–" : fmt(T.peak_pull_n);
     $("try-rec").textContent = T.recoveries;
     const steps = (S.steps || []).map((s) => `<button class="btn small step-btn ${T.step === s ? "on" : ""}" data-step="${s}">${s}</button>`).join("");
     setHtml($("try-steps"), `<span class="muted">Step reached:</span> ${steps}`);
@@ -277,8 +321,8 @@ function renderLog() {
   const rows = (S.tries_recent || []).map((r) => `<tr class="${r.success === "1" ? "ok-row" : "fail-row"}">
       <td>${esc((r.timestamp || "").slice(11, 19))}</td><td>${esc(r.label)}</td>
       <td><b>${r.success === "1" ? "✓ success" : "✗ failure"}</b></td><td>${esc(r.step_reached || "–")}</td>
-      <td>${esc(r.peak_force_n)}</td><td>${esc(r.recoveries)}</td><td>${esc(r.duration_s)}</td><td>${esc(r.note)}</td></tr>`).join("")
-    || `<tr><td colspan="8" class="muted">No tries yet.</td></tr>`;
+      <td>${esc(r.peak_force_n)}</td><td class="pp-push-txt">${esc(r.peak_push_n || "–")}</td><td class="pp-pull-txt">${esc(r.peak_pull_n || "–")}</td><td>${esc(r.recoveries)}</td><td>${esc(r.duration_s)}</td><td>${esc(r.note)}</td></tr>`).join("")
+    || `<tr><td colspan="10" class="muted">No tries yet.</td></tr>`;
   setHtml($("try-rows"), rows);
 }
 
@@ -419,6 +463,12 @@ function drawPlots() {
   $$('canvas[data-plot="main"]').forEach((cv) => {
     if (!cv.offsetParent) return; // hidden screen
     let series, names, unit, dashed = 0;
+    if (plotKind === "pushpull") {
+      drawPushPull(cv, now);
+      const legend = document.querySelector(`[data-legend="main"]`);
+      if (legend && cv.closest("#screen-cell")) setHtml(legend, `<span><i style="background:#2563eb"></i>push (+)</span><span><i style="background:#e8590c"></i>pull (−)</span> <span class="muted">(N, measured)</span>`);
+      return;
+    }
     if (plotKind === "contact") {
       names = ["contact", "warning", "stop limit"]; unit = "N"; dashed = 2;
       series = ["contact_n", "warn_n", "limit_n"].map((k) => hist.map((h) => [h.t, h.g[k] ?? null]));
@@ -445,6 +495,43 @@ function drawPlots() {
     const s = [hist.map((h) => [h.t, h.w])];
     drawLines(cv, s, now, "mm", s[0].some((p) => p[1] != null) ? null : "not available", [0, null]);
   });
+}
+
+function drawPushPull(cv, now) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const padL = 40, padR = 8, padT = 6, padB = 16;
+  ctx.font = "11px system-ui"; ctx.fillStyle = "#6b7380";
+  const pts = hist.filter((p) => p.pp != null).map((p) => [p.t, p.pp]);
+  if (!pts.length) { ctx.fillText("Push / Pull: fingertip sensors not available", padL, h / 2); return; }
+  const m = Math.max(PP_SCALE_MIN / 2, ...pts.map((p) => Math.abs(p[1]))) * 1.15;
+  const X = (t) => padL + ((t - (now - HIST_S)) / HIST_S) * (w - padL - padR);
+  const Y = (v) => padT + (1 - (v + m) / (2 * m)) * (h - padT - padB);
+  // background halves + labels
+  ctx.fillStyle = "rgba(37,99,235,0.06)"; ctx.fillRect(padL, padT, w - padL - padR, Y(0) - padT);
+  ctx.fillStyle = "rgba(232,89,12,0.07)"; ctx.fillRect(padL, Y(0), w - padL - padR, h - padB - Y(0));
+  ctx.fillStyle = "#6b7380";
+  ctx.fillText(`+${m.toFixed(0)}`, 2, padT + 9); ctx.fillText("0", 2, Y(0) + 4); ctx.fillText(`−${m.toFixed(0)}`, 2, h - padB);
+  ctx.fillStyle = "#2563eb"; ctx.fillText("push", w - padR - 30, padT + 10);
+  ctx.fillStyle = "#e8590c"; ctx.fillText("pull", w - padR - 24, h - padB - 4);
+  ctx.strokeStyle = "#9aa3ad"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(padL, Y(0)); ctx.lineTo(w - padR, Y(0)); ctx.stroke();
+  ctx.fillStyle = "#6b7380"; ctx.fillText(`−${HIST_S} s`, padL, h - 3); ctx.fillText("now", w - padR - 22, h - 3);
+  // filled area to zero, coloured by sign
+  for (let i = 1; i < pts.length; i++) {
+    const [t0, v0] = pts[i - 1], [t1, v1] = pts[i];
+    ctx.fillStyle = (v0 + v1) / 2 >= 0 ? "rgba(37,99,235,0.35)" : "rgba(232,89,12,0.4)";
+    ctx.beginPath(); ctx.moveTo(X(t0), Y(0)); ctx.lineTo(X(t0), Y(v0)); ctx.lineTo(X(t1), Y(v1)); ctx.lineTo(X(t1), Y(0)); ctx.fill();
+  }
+  ctx.lineWidth = 2;
+  for (let i = 1; i < pts.length; i++) {
+    const [t0, v0] = pts[i - 1], [t1, v1] = pts[i];
+    ctx.strokeStyle = (v0 + v1) / 2 >= 0 ? "#2563eb" : "#e8590c";
+    ctx.beginPath(); ctx.moveTo(X(t0), Y(v0)); ctx.lineTo(X(t1), Y(v1)); ctx.stroke();
+  }
 }
 
 function drawLines(cv, series, now, unit, emptyMsg, fixedRange, colors = COLORS, dashed = 0) {
@@ -646,6 +733,21 @@ function segment(sel, setter) {
 segment("#step-lin", (v) => (stepLin = +v));
 segment("#step-rot", (v) => (stepRot = +v));
 segment(".plot-kind", (v) => { plotKind = v; drawPlots(); });
+document.addEventListener("click", async (e) => {
+  if (e.target.closest(".pp-zero-btn")) {
+    if (await api("/api/fingertip/zero")) toast("Push/pull zeroed");
+  } else if (e.target.closest(".pp-cal-btn")) {
+    const go = await modal("Calibrate push / pull direction",
+      `<ol><li>The gripper holds the cable or plug (closed on it).</li>
+       <li>Click <b>Start</b>, then <b>pull the cable by hand</b>, away from the gripper, firmly, for about 3 s.</li></ol>
+       <p class="muted">Finds which pad axis is the insertion direction, so that pulling reads negative and pushing positive. Sends nothing to the robot.</p>`,
+      [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Start (pull now)", value: true, cls: "primary" }]);
+    if (!go) return;
+    toast("PULL the cable now… (3 s)");
+    const r = await api("/api/fingertip/calibrate");
+    if (r) toast(`Calibrated: left ${r.result.left.pull_delta_n} N, right ${r.result.right.pull_delta_n} N during the pull`);
+  }
+});
 $("speed").oninput = () => ($("speed-val").textContent = $("speed").value);
 
 $("g-open").onclick = () => api("/api/gripper", { action: "open" });

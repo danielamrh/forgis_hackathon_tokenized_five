@@ -43,6 +43,12 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
     keep the runner. Insert = guarded 1 mm steps along approach_port_X → port_X (any direction, also tilted),
     force cap `force_stop_n.insert` (15 N), spiral search perpendicular to that axis on jams (the spiral advances only after a jam, not
     after a protective stop). STOP cancels a run and is never retried.
+  - `fingertip.py` – MEASURED push (+) / pull (-) and grip force from the RG2-FT fingertip F/T sensors. cell-api
+    does not pass them on; they are read (subscribe only) from the cell's Foxglove bridge ws://<cell>:8765, topics
+    /gripper/left_wrench + /gripper/right_wrench (CDR WrenchStamped, ~20-33 Hz). Pad axis/sign for "pull" is found by
+    "Calibrate direction" (pull the gripped cable by hand) -> configs/fingertip.json. Zeroed automatically at try
+    start, before extract and at the insert approach. Peak push/pull per try in tries.csv. `CELL_FINGERTIP=0` turns it off.
+    The arm's own `estimated_tcp_wrench` (motor currents) drifts several N at standstill: display / coarse guard only.
 - `scripts/connect_check.py` – read-only connection check.
 - `tests/` – `python -m pytest tests -q` (mock only, no robot).
 - UX plan: `docs/ui/UX_PLAN.md`.

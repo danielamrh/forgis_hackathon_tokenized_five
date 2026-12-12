@@ -188,6 +188,26 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         except Refused as e:
             return err(409, str(e))
 
+    @app.post("/api/fingertip/zero")
+    def fingertip_zero(body: dict = Body(...)):
+        # sends nothing to the robot: allowed in monitor mode too
+        if not settings.read_only and not lock.is_driver(str(body.get("client") or "")):
+            return driver_action(body, lambda n: robot.zero_fingertip(n))
+        try:
+            return {"ok": True, "result": robot.zero_fingertip(who(body)[1])}
+        except Refused as e:
+            return err(409, str(e))
+
+    @app.post("/api/fingertip/calibrate")
+    def fingertip_calibrate(body: dict = Body(...)):
+        # blocks ~3 s while someone pulls the cable by hand; sends nothing to the robot
+        if not settings.read_only and not lock.is_driver(str(body.get("client") or "")):
+            return driver_action(body, lambda n: robot.calibrate_fingertip(n))
+        try:
+            return {"ok": True, "result": robot.calibrate_fingertip(who(body)[1])}
+        except Refused as e:
+            return err(409, str(e))
+
     @app.post("/api/force/limit")
     def force_limit(body: dict = Body(...)):
         try:

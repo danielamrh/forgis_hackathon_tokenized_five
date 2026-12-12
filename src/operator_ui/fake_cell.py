@@ -274,6 +274,18 @@ class FakeCell:
         self.gripper_move(0.0, 20)
         return "closed"
 
+    def fingertip_wrench(self):
+        """Mock RG2-FT pads: grip force on Fz (opposite signs, the pads face each other), axial shear on x:
+        + while pushing into a port (contact), - while a stuck cable pulls back."""
+        self._check_link()
+        with self._lock:
+            grip = 15.0 if self.grip else 0.0
+            pull = self.snag_n_per_mm * 1000 * math.dist(self.tcp_pose[:3], self.snag) if self.snag else 0.0
+            axial = (self.contact_n - pull) / 2      # per finger
+            n = lambda: random.gauss(0, 0.15)
+            return ([axial + n(), n(), -grip + n(), 0.0, 0.0, 0.0],
+                    [axial + n(), n(), grip + n(), 0.0, 0.0, 0.0])
+
     # ----- recording + teleop (mock)
     def record_start(self, task: str) -> str:
         self._check_link()

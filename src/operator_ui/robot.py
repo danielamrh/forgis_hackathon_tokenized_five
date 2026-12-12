@@ -13,6 +13,7 @@ Safety rules enforced here (not in the browser):
 from __future__ import annotations
 
 import csv
+import json
 import math
 import threading
 import time
@@ -22,7 +23,8 @@ from datetime import datetime
 
 from cell_api import CellError
 
-from .config import LOG_DIR, SNAP_DIR, Settings, poses_file, tries_file
+from .config import LOG_DIR, SNAP_DIR, Settings, fingertip_file, poses_file, tries_file
+from .fingertip import FingertipFT, FoxgloveSource, MockSource
 from .force_guard import MAX_LIMIT_N, MIN_LIMIT_N, ForceGuard
 from .geometry import jog_pose, quat_to_rpy_deg
 from .poses import PoseStore
@@ -130,6 +132,14 @@ class RobotService:
         self._busy_label_override: str | None = None   # the skill runner shows its current step here
         self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip)
         self.skills = SkillRunner(self)
+        # measured fingertip push/pull (RG2-FT pads), read-only from the cell's Foxglove bridge (or the mock)
+        self.fingertip = FingertipFT(fingertip_file(settings.mock))
+        self.fingertip.on_value = self.tries.note_push_pull
+        if settings.fingertip:
+            if settings.mock and hasattr(cell, "fingertip_wrench"):
+                self.fingertip.attach(MockSource(cell, self.fingertip.on_sample))
+            elif not settings.mock and settings.address:
+                self.fingertip.attach(FoxgloveSource(settings.address, settings.foxglove_port, self.fingertip.on_sample))
         self._rec: dict = {}
         self._jog: dict = {}
         LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -263,6 +273,7 @@ class RobotService:
             "force_source": "F/T sensor" if bool(wrench) and not all(isnan(v) for v in wrench)
                             else "estimate from motor currents",
             "force_guard": self.guard.status(),
+            "fingertip": self.fingertip.status(),
             "effort": [None if isnan(v) else round(v, 2) for v in effort] if effort else [],
             "poses": self.poses.summary(),
             "try": self.tries.live(),
@@ -600,11 +611,39 @@ class RobotService:
         return self._quick(who, "teleop off", self.cell.jog_stop)
 
     # ------------------------------------------------------------------ tries (Log)
+    def tare_fingertip_quiet(self) -> None:
+        """Zero push/pull if fingertip data is there; silently skipped otherwise (used at try/step starts)."""
+        try:
+            if self.fingertip.available():
+                self.fingertip.tare()
+        except ValueError:
+            pass
+
+    def zero_fingertip(self, who: str) -> None:
+        """Push/pull = 0 now (part held, not pushed or pulled). Sends nothing to the robot."""
+        try:
+            self.fingertip.tare()
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "zero push/pull", "ok")
+
+    def calibrate_fingertip(self, who: str) -> dict:
+        """Someone pulls the gripped cable by hand for 3 s; sends nothing to the robot."""
+        if not self.fingertip.available():
+            raise Refused("No fingertip data from the gripper.")
+        try:
+            res = self.fingertip.calibrate()
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "calibrate push/pull", json.dumps(res))
+        return res
+
     def try_start(self, who: str, label: str = "manual") -> None:
         try:
             self.tries.start(who, label)
         except ValueError as e:
             raise Refused(str(e))
+        self.tare_fingertip_quiet()
         self.log(who, f"try start ({label})", "ok")
 
     def try_step(self, who: str, step: str) -> None:
@@ -666,4 +705,5 @@ class RobotService:
                 pass
         self._running = False
         self.guard.shutdown()
+        self.fingertip.shutdown()
         self._worker.shutdown(wait=False, cancel_futures=True)

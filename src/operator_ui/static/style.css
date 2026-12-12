@@ -279,3 +279,20 @@ body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
 .force-trip { margin-top: 6px; padding: 8px 12px; border-radius: 8px; background: #fde8e8; color: #8a1c1a; font-weight: 700; }
 .force-set select { padding: 5px; border: 1px solid #c4cad2; border-radius: 6px; background: #fff; }
 .demo .fg-head b { font-size: 30px; } .demo .fg-bar { height: 24px; } .demo .force-trip { font-size: 20px; }
+
+/* ---------------- measured push / pull (RG2-FT fingertips) ---------------- */
+.pp-gauge { margin: 8px 0 4px; }
+.pp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.pp-head b { font-size: 18px; }
+.pp-push { color: #2563eb; } .pp-pull { color: #e8590c; } .pp-none { color: #6b7380; }
+.pp-bar { position: relative; height: 22px; border-radius: 6px; margin: 6px 0 2px;
+  background: linear-gradient(90deg, rgba(232,89,12,0.12) 0 50%, rgba(37,99,235,0.10) 50% 100%); overflow: hidden; }
+.pp-fill { position: absolute; top: 0; bottom: 0; transition: width .08s linear, left .08s linear; }
+.pp-bg-push { background: #2563eb; } .pp-bg-pull { background: #e8590c; } .pp-bg-none { background: transparent; }
+.pp-zero { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: #1d232b; }
+.pp-label { position: absolute; top: 3px; font-size: 11px; color: #6b7380; z-index: 1; }
+.pp-label.l { left: 6px; } .pp-label.r { right: 6px; }
+.pp-foot { display: flex; justify-content: space-between; font-size: 11px; }
+.pp-actions { margin-top: 4px; }
+.warn-inline { color: #b45309; font-weight: 600; }
+.pp-push-txt { color: #2563eb; } .pp-pull-txt { color: #e8590c; }
