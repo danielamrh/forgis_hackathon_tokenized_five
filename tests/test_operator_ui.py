@@ -1,0 +1,179 @@
+"""Operator UI backend tests in mock mode (no robot): python -m pytest tests -q"""
+
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.operator_ui.config import Limits, Settings
+from src.operator_ui.fake_cell import FakeCell
+from src.operator_ui.server import create_app
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.operator_ui.config.LIMITS_FILE", tmp_path / "limits.json")
+    monkeypatch.setattr("src.operator_ui.robot.LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr("src.operator_ui.robot.SNAP_DIR", tmp_path / "snaps")
+    cell = FakeCell()
+    s = Settings(mock=True, limits=Limits())
+    app = create_app(s, cell)
+    c = TestClient(app)
+    wait(lambda: c.get("/api/status").json()["connected"])
+    return c, cell, app
+
+
+def wait(cond, timeout=5.0):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if cond():
+            return True
+        time.sleep(0.05)
+    raise AssertionError("condition not met in time")
+
+
+def drive(c, cid="A", name="Alice"):
+    assert c.post("/api/control/take", json={"client": cid, "name": name}).status_code == 200
+    assert c.post("/api/ack", json={"client": cid}).status_code == 200
+
+
+def status(c, cid="A"):
+    return c.get(f"/api/status?client={cid}").json()
+
+
+def test_status_starts_disabled_and_enable_makes_ready(env):
+    c, cell, _ = env
+    assert status(c)["status"]["code"] == "disabled"
+    drive(c)
+    assert c.post("/api/enable", json={"client": "A", "on": True}).status_code == 200
+    wait(lambda: status(c)["status"]["code"] == "ready")
+
+
+def test_viewer_cannot_move_but_can_stop(env):
+    c, cell, _ = env
+    drive(c)
+    r = c.post("/api/jog", json={"client": "B", "axis": "x", "step": 5})
+    assert r.status_code == 403 and "Alice is driving" in r.json()["error"]
+    assert c.post("/api/stop", json={"client": "B"}).status_code == 200
+
+
+def test_takeover_needs_force(env):
+    c, _, _ = env
+    drive(c)
+    r = c.post("/api/control/take", json={"client": "B", "name": "Bob"})
+    assert r.status_code == 409
+    r = c.post("/api/control/take", json={"client": "B", "name": "Bob", "force": True})
+    assert r.status_code == 200 and "Alice" in r.json()["result"]
+    assert status(c, "A")["lock"]["you_are_driver"] is False
+
+
+def test_first_move_needs_estop_ack(env):
+    c, _, _ = env
+    c.post("/api/control/take", json={"client": "A", "name": "Alice"})
+    r = c.post("/api/enable", json={"client": "A", "on": True})
+    assert r.status_code == 428 and r.json()["code"] == "need_ack"
+
+
+def test_jog_5mm_moves_tool(env):
+    c, cell, _ = env
+    drive(c)
+    c.post("/api/enable", json={"client": "A", "on": True})
+    wait(lambda: status(c)["status"]["code"] == "ready")
+    x0 = cell.tcp_pose[0]
+    assert c.post("/api/jog", json={"client": "A", "axis": "x", "step": 5, "speed": 0.05}).status_code == 200
+    wait(lambda: status(c)["busy"] is None and abs(cell.tcp_pose[0] - x0 - 0.005) < 1e-6)
+
+
+def test_jog_limits_and_z_floor(env):
+    c, cell, _ = env
+    drive(c)
+    c.post("/api/enable", json={"client": "A", "on": True})
+    wait(lambda: status(c)["status"]["code"] == "ready")
+    assert c.post("/api/jog", json={"client": "A", "axis": "x", "step": 50}).status_code == 409
+    assert c.post("/api/zfloor", json={"client": "A", "action": "set"}).status_code == 200
+    r = c.post("/api/jog", json={"client": "A", "axis": "z", "step": -5})
+    assert r.status_code == 409 and "floor" in r.json()["error"]
+
+
+def test_speed_is_clamped(env):
+    c, cell, app = env
+    drive(c)
+    c.post("/api/enable", json={"client": "A", "on": True})
+    wait(lambda: status(c)["status"]["code"] == "ready")
+    seen = {}
+    orig = cell.move_l
+    cell.move_l = lambda pose, speed=0.0, acceleration=0.0: seen.setdefault("v", speed) and orig(pose, speed)
+    c.post("/api/jog", json={"client": "A", "axis": "x", "step": 1, "speed": 5.0})
+    wait(lambda: "v" in seen)
+    assert seen["v"] <= 0.05
+
+
+def test_stop_interrupts_move_and_busy_refuses_second_move(env):
+    c, cell, _ = env
+    drive(c)
+    c.post("/api/enable", json={"client": "A", "on": True})
+    wait(lambda: status(c)["status"]["code"] == "ready")
+    c.post("/api/jog", json={"client": "A", "axis": "x", "step": 10, "speed": 0.002})  # 5 s move
+    wait(lambda: status(c)["busy"])
+    r = c.post("/api/jog", json={"client": "A", "axis": "y", "step": 1})
+    assert r.status_code == 409 and "busy" in r.json()["error"]
+    assert c.post("/api/stop", json={"client": "A"}).status_code == 200
+    wait(lambda: status(c)["busy"] is None)
+    assert status(c)["last_error"]["text"] == "Stopped by STOP."
+
+
+def test_protective_stop_then_recover_to_ready(env):
+    c, cell, _ = env
+    drive(c)
+    c.post("/api/enable", json={"client": "A", "on": True})
+    wait(lambda: status(c)["status"]["code"] == "ready")
+    c.post("/api/mock/inject", json={"fault": "protective_stop"})
+    wait(lambda: status(c)["status"]["code"] == "protective_stop")
+    st = status(c)["status"]
+    assert st["level"] == "red" and "Recover" in st["next"]
+    assert c.post("/api/jog", json={"client": "A", "axis": "x", "step": 1}).status_code == 409
+    assert c.post("/api/recover", json={"client": "A"}).status_code == 200
+    wait(lambda: status(c)["status"]["code"] == "ready")
+
+
+def test_classify_protective_is_not_estop():
+    from src.operator_ui.robot import classify
+    assert classify(True, False, "protective_stop", None)["code"] == "protective_stop"
+    assert classify(True, False, "emergency_stop", None)["code"] == "estop"
+    assert classify(True, False, "ready", "jog +X 5 mm")["level"] == "blue"
+    assert classify(False, False, "ready", None)["code"] == "disconnected"
+
+
+def test_estop_then_recover(env):
+    c, cell, _ = env
+    drive(c)
+    cell.inject("estop")
+    wait(lambda: status(c)["status"]["code"] == "estop")
+    assert c.post("/api/recover", json={"client": "A"}).status_code == 200
+    wait(lambda: status(c)["status"]["code"] == "ready")
+
+
+def test_disconnect_shows_grey_and_blocks_motion(env):
+    c, cell, _ = env
+    drive(c)
+    cell.inject("disconnect")
+    wait(lambda: status(c)["status"]["code"] == "disconnected")
+    assert c.post("/api/jog", json={"client": "A", "axis": "x", "step": 1}).status_code == 409
+    cell.inject("reconnect")
+    wait(lambda: status(c)["connected"])
+
+
+def test_every_action_is_logged(env):
+    c, cell, app = env
+    drive(c)
+    c.post("/api/stop", json={"client": "A"})
+    actions = [a["action"] for a in status(c)["actions"]]
+    assert "take control" in actions and "STOP" in actions
+    assert app.state.robot._log_path.exists()
+
+
+def test_camera_frames_served(env):
+    c, _, _ = env
+    wait(lambda: c.get("/api/camera/cam1.jpg").status_code == 200)
+    assert c.get("/api/camera/cam1.jpg").headers["content-type"] == "image/jpeg"

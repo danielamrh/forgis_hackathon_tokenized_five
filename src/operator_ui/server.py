@@ -1,0 +1,200 @@
+"""FastAPI backend: the browser talks to this, never to the robot. One process, one Cell."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+from fastapi import Body, FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from .config import Settings
+from .lock import ControllerLock
+from .robot import Refused, RobotService
+
+STATIC = Path(__file__).parent / "static"
+
+
+def make_cell(settings: Settings):
+    if settings.mock:
+        from .fake_cell import FakeCell
+        return FakeCell()
+    if not settings.address or not settings.token:
+        raise SystemExit("Set CELL_ADDRESS and CELL_TOKEN (env or .env), or run with CELL_MOCK=1.")
+    from cell_api import Cell
+    return Cell(settings.address, settings.token)
+
+
+def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    cell = cell or make_cell(settings)
+    robot = RobotService(settings, cell)
+    lock = ControllerLock()
+    app = FastAPI(title="C-06 Operator UI")
+    app.state.robot, app.state.lock, app.state.cell = robot, lock, cell
+
+    def err(status: int, text: str, code: str = "refused"):
+        return JSONResponse({"ok": False, "error": text, "code": code}, status_code=status)
+
+    def who(body: dict) -> tuple[str, str]:
+        cid = str(body.get("client") or "")
+        lock.seen(cid) if cid else None
+        return cid, lock._names.get(cid, "unknown")
+
+    def driver_action(body: dict, fn, need_ack: bool = False):
+        cid, name = who(body)
+        if not lock.is_driver(cid):
+            d = lock.driver_name
+            return err(403, f"View only: {d} is driving." if d else "Take control first.", "not_driver")
+        if need_ack and not lock.has_ack(cid):
+            return err(428, "Confirm a person is at the e-stop.", "need_ack")
+        try:
+            res = fn(name)
+            return {"ok": True, "result": res}
+        except Refused as e:
+            return err(409, str(e))
+
+    # ---------------------------------------------------------------- pages
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.middleware("http")
+    async def no_cache_ui(request, call_next):
+        # The UI changes often during the hackathon: never let a browser run a stale copy.
+        resp = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static"):
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    # ---------------------------------------------------------------- status
+    def full_status(cid: str | None) -> dict:
+        st = robot.status()
+        st["lock"] = lock.info(cid)
+        st["viewers"] = lock.viewers()
+        return st
+
+    @app.get("/api/status")
+    def status(client: str | None = None):
+        return full_status(client)
+
+    @app.websocket("/ws")
+    async def ws(websocket: WebSocket, client: str = Query(""), name: str = Query("")):
+        await websocket.accept()
+        lock.seen(client, name or None)
+
+        async def reader():
+            while True:
+                msg = await websocket.receive_text()
+                try:
+                    data = json.loads(msg)
+                except ValueError:
+                    continue
+                lock.seen(client, data.get("name") or None)
+
+        task = asyncio.create_task(reader())
+        try:
+            while not task.done():
+                await websocket.send_text(json.dumps(full_status(client), default=str))
+                await asyncio.sleep(0.1)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            task.cancel()
+
+    # ---------------------------------------------------------------- control lock
+    @app.post("/api/control/take")
+    def take(body: dict = Body(...)):
+        cid = str(body.get("client") or "")
+        name = str(body.get("name") or "operator")[:30]
+        if not cid:
+            return err(400, "Missing client id.")
+        ok, text = lock.take(cid, name, bool(body.get("force")))
+        if not ok:
+            return err(409, text, "locked")
+        robot.log(name, "take control", text)
+        return {"ok": True, "result": text}
+
+    @app.post("/api/control/release")
+    def release(body: dict = Body(...)):
+        cid, name = who(body)
+        if lock.release(cid):
+            robot.log(name, "release control", "ok")
+        return {"ok": True}
+
+    @app.post("/api/ack")
+    def ack(body: dict = Body(...)):
+        cid, name = who(body)
+        lock.ack_estop(cid)
+        robot.log(name, "confirmed person at e-stop", "ok")
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- STOP: never locked
+    @app.post("/api/stop")
+    def stop(body: dict = Body(default={})):
+        _, name = who(body)
+        try:
+            return {"ok": True, "result": robot.stop(name)}
+        except Refused as e:
+            return err(503, str(e), "stop_failed")
+
+    # ---------------------------------------------------------------- driver actions
+    @app.post("/api/recover")
+    def recover(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.recover(n), need_ack=True)
+
+    @app.post("/api/enable")
+    def enable(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.enable(n, bool(body.get("on", True))), need_ack=True)
+
+    @app.post("/api/freedrive")
+    def freedrive(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.freedrive(n, bool(body.get("on"))), need_ack=True)
+
+    @app.post("/api/jog")
+    def jog(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.jog(n, str(body.get("axis")), float(body.get("step", 0)),
+                                                       body.get("speed")), need_ack=True)
+
+    @app.post("/api/gripper")
+    def gripper(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.gripper(n, str(body.get("action")), body.get("width_mm"),
+                                                           body.get("force_n")), need_ack=True)
+
+    @app.post("/api/zfloor")
+    def zfloor(body: dict = Body(...)):
+        if body.get("action") == "clear":
+            return driver_action(body, lambda n: robot.clear_z_floor(n))
+        return driver_action(body, lambda n: robot.set_z_floor_here(n, float(body.get("margin_mm", 0))))
+
+    # ---------------------------------------------------------------- cameras
+    @app.get("/api/camera/{cam}.jpg")
+    def camera(cam: str):
+        jpg = robot.camera_jpg(cam)
+        if not jpg:
+            return Response(status_code=204)
+        return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/snapshot")
+    def snapshot(body: dict = Body(...)):
+        _, name = who(body)
+        try:
+            return {"ok": True, "result": robot.snapshot(name, str(body.get("cam")))}
+        except Refused as e:
+            return err(409, str(e))
+
+    # ---------------------------------------------------------------- mock only
+    @app.post("/api/mock/inject")
+    def inject(body: dict = Body(...)):
+        if not settings.mock:
+            return err(404, "Only in mock mode.")
+        cell.inject(str(body.get("fault")))
+        robot.log("mock", f"inject {body.get('fault')}", "ok")
+        return {"ok": True}
+
+    app.router.on_shutdown.append(robot.shutdown)
+    return app

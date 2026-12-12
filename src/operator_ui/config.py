@@ -1,0 +1,80 @@
+"""Settings for the operator UI. Secrets come from env vars or the gitignored .env, never from code."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+LIMITS_FILE = REPO / "configs" / "limits.json"
+LOG_DIR = REPO / "data" / "logs"
+SNAP_DIR = REPO / "data" / "snapshots"
+
+
+def load_dotenv(path: Path = REPO / ".env") -> None:
+    """KEY=VALUE lines from .env; real env vars win."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+@dataclass
+class Limits:
+    """Safety limits. Defaults are deliberately low; the cell's own limits still apply on top."""
+
+    max_joint_speed: float = 0.1      # rad/s, ceiling for every joint move
+    max_lin_speed: float = 0.05       # m/s, ceiling for every Cartesian move (slider max)
+    default_lin_speed: float = 0.02   # m/s, slider start value
+    max_jog_mm: float = 10.0          # largest single jog step without confirmation
+    max_jog_deg: float = 5.0
+    z_min: float | None = None        # m, base frame. The cell has NO workspace box: this is our floor.
+    stale_s: float = 0.5              # robot data older than this disables motion
+
+    @classmethod
+    def load(cls) -> "Limits":
+        lim = cls()
+        if LIMITS_FILE.is_file():
+            for k, v in json.loads(LIMITS_FILE.read_text()).items():
+                if hasattr(lim, k):
+                    setattr(lim, k, v)
+        return lim
+
+    def save(self) -> None:
+        LIMITS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LIMITS_FILE.write_text(json.dumps(self.__dict__, indent=2) + "\n")
+
+
+@dataclass
+class Settings:
+    mock: bool = False
+    address: str = ""
+    token: str = ""
+    cameras: list[str] = field(default_factory=lambda: ["cam1", "cam3"])
+    camera_labels: dict[str, str] = field(default_factory=lambda: {"cam1": "Wrist (cam1)", "cam3": "Fixed (cam3)"})
+    state_hz: float = 10.0
+    camera_fps: float = 3.0
+    limits: Limits = field(default_factory=Limits.load)
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        load_dotenv()
+        s = cls(
+            mock=_flag("CELL_MOCK"),
+            address=os.environ.get("CELL_ADDRESS", ""),
+            token=os.environ.get("CELL_TOKEN", ""),
+        )
+        cams = os.environ.get("CELL_CAMERAS")
+        if cams:
+            s.cameras = [c.strip() for c in cams.split(",") if c.strip()]
+        return s

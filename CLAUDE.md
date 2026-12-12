@@ -1,0 +1,33 @@
+# CLAUDE.md – Forgis x NVIDIA hackathon, challenge C02 (cable insertion), cell C-06
+
+## Task
+Pull both cable ends (LC duplex, SC duplex) from the start holders and insert them into Port A (network card / SFP cage) and Port B (SC duplex adapter). Pass = fully seated, stays in when tugged. Judges score Demonstration, Run quality, Pipeline, UI ("easy to start, stop and monitor"), Creativity. Demo: Sunday 17:30.
+Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf` (summary in README).
+
+## Cell C-06 (tested 12 Dec 2026)
+- UFactory 850 + OnRobot RG2-FT. Python client `cell-api` (cell runs 0.4.0; pip installs 0.5.0rc1, works).
+- `Cell(CELL_ADDRESS, CELL_TOKEN)`; both from env vars or the gitignored `.env`. **Never put the address or token in git** (the repo is public). The private team pack lives in gitignored `team_share/`.
+- Commands: move_j, move_l, move_c, stop, enable, recover, freedrive, servo, servo_pose (not in the client yet), jog. No calibrate.
+- State 125 Hz, servo 100 Hz. `state()["mode"]`: "ready", "disabled", "freedrive", "protective_stop", e-stop text. Moves block; stop() works from another thread (one ZMQ socket per call, thread-safe).
+- `state()["wrench"]` is NaN. Force estimate from motor currents: `state()["extras"]["estimated_tcp_wrench_0..5"]`.
+- Cameras: cam1 = wrist (1280x720, rotated ~90°). cam3 = fixed, camera node not started (ask staff).
+- **No workspace box** on this cell: nothing stops the tool hitting the table except our own z floor (`configs/limits.json`, `z_min`).
+- Foxglove: `ws://<cell>:8765`, layout in ForgisX/Hackathon-NvidiaxForgis-December `foxglove/cell_layout.json` (cams, 3D, robot_status, hand-eye calibration buttons). Its buttons bypass our UI's controller lock: developers only.
+- No SpaceMouse/DualShock on the Jetson yet (jog_start refused).
+
+## Safety rules (always)
+- Nothing moves the real robot unless a person is at the e-stop. Start slow: ≤ 0.1 rad/s, ≤ 0.05 m/s.
+- Never raise speed limits above the cell's own. One driver at a time.
+
+## Code layout
+- `src/operator_ui/` – operator UI (FastAPI + WebSocket backend, plain HTML/JS frontend). Backend owns the ONLY Cell; all motion goes through `RobotService` (speed clamp, z floor, one motion at a time, stop() on error, every action logged to `data/logs/`).
+  - `fake_cell.py` – mock Cell (CELL_MOCK=1 / `--mock`), with fault injection.
+  - `lock.py` – controller lock (driver vs viewers, e-stop confirmation per session).
+- `scripts/connect_check.py` – read-only connection check.
+- `tests/` – `python -m pytest tests -q` (mock only, no robot).
+- UX plan: `docs/ui/UX_PLAN.md`.
+
+## Commands
+- UI (mock): `python -m src.operator_ui --mock` → http://localhost:8000
+- UI (real robot): `python -m src.operator_ui`
+- Tests: `python -m pytest tests -q`

@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/connect_check/
+team_share/
+C06_connect_PRIVATE.zip
+data/logs/
+data/snapshots/
+.pytest_cache/

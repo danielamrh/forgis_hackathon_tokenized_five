@@ -43,6 +43,20 @@ SFP insertion force (up to 40 N) is at the RG2-FT grip limit (3–40 N). If End 
 5. What is randomized: holders on rails, the whole board, or both?
 6. Is there a C02 baseline policy + dataset?
 
+## Operator UI
+
+Local web UI to start, stop and monitor the cell (status, STOP, cameras, jog, gripper, controller lock).
+
+```bash
+pip install -r requirements.txt
+python -m src.operator_ui --mock     # without the robot (fake cell)
+python -m src.operator_ui            # real robot: needs CELL_ADDRESS + CELL_TOKEN in env or .env
+```
+
+Open http://localhost:8000. **STOP = big red button or Space.** The first browser tab that clicks *Take control* is the driver; every other tab or laptop is view-only (STOP still works for everyone). `--lan` lets teammates open it from their laptops.
+
+Safety built in: speed capped at 50 mm/s, jog steps ≤ 10 mm / 5°, an optional Z floor (the cell has no workspace box), one motion at a time, "person at e-stop?" before the first motion, every action logged to `data/logs/`. UX plan: [docs/ui/UX_PLAN.md](docs/ui/UX_PLAN.md). Tests: `python -m pytest tests -q`.
+
 ## Repository structure
 
 ```
