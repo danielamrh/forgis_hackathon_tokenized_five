@@ -116,35 +116,61 @@ function render() {
 }
 
 function renderTop() {
-  const st = S.status;
+  const st = S.status, sk = S.skill || {}, L = S.lock;
+  // ---- state: one place, large. A running skill shows its step ("Inserting · End A · try 2").
+  let big = st.text, sub = st.next;
+  if (sk.running && sk.current) {
+    const c = sk.current;
+    big = `${STEP_LABEL[c.step] || c.step} · End ${c.end}${c.attempt > 1 ? ` · try ${c.attempt}` : ""}`;
+    const nx = nextStepText(sk);
+    const rec = (sk.plan || []).filter((p) => p.recovery || p.attempt > 1).length;
+    sub = [nx ? `Next: ${nx}` : "Last step", `${fmt(sk.elapsed_s, 0)} s`, rec ? `${rec} recover${rec > 1 ? "ies" : "y"}` : ""]
+      .filter(Boolean).join(" · ");
+  } else if (S.read_only) {
+    sub = ["red", "amber"].includes(st.level) ? `${st.next} (at the cell or in the control UI)`
+      : "Watching only · this UI sends no commands (STOP still works)";
+  } else if (st.code === "ready") {
+    sub = "Next: jog, teach a pose, or start a run";
+  }
   $("light").className = `light ${st.level}`;
-  $("status-text").textContent = st.text;
-  $("status-next").textContent = st.next;
-  $("f-age").textContent = S.age_s == null ? "–" : `${S.age_s.toFixed(2)} s`;
-  $("f-mode").textContent = S.mode || "–";
-  $("f-enabled").textContent = S.connected ? (S.enabled ? "on" : "off") : "–";
-  $("f-mock").classList.toggle("hidden", !S.mock);
-  $("f-monitor").classList.toggle("hidden", !S.read_only);
-  $$(".mock-panel").forEach((p) => p.classList.toggle("hidden", !S.mock));
-  $("f-try").classList.toggle("hidden", !S.try);
-  if (S.try) $("f-try").textContent = `TRY ${S.try.elapsed_s.toFixed(0)} s`;
-  $("now").textContent = S.busy ? S.busy : (st.code === "ready" ? "idle" : st.text);
-  const nxt = nextStepText(S.skill);
-  $("next").textContent = nxt || (st.code === "ready" ? "—" : st.next);
+  $("status-text").textContent = big;
+  $("status-next").textContent = sub;
+  $("topbar").className = `cbar state-${st.level}`;
 
-  const L = S.lock;
-  $("driver-text").textContent = S.read_only ? "Watching only · no commands"
-    : L.you_are_driver ? `You are driving (${myName})`
-    : L.driver_name ? `View only · ${L.driver_name} is driving` : "No driver · view only";
+  // ---- telemetry: real numbers with units
+  const age = S.age_s;
+  const ageEl = $("tele-age");
+  ageEl.textContent = age == null ? "–" : age < 1 ? `${Math.round(age * 1000)} ms` : `${age.toFixed(1)} s`;
+  ageEl.className = age != null && age > 0.3 ? "warn" : "";
+  $("tele-mode").textContent = S.mode ? String(S.mode).replace(/_/g, " ") : "–";
+  const ft = S.fingertip || {}, ftEl = $("tele-ft");
+  if (ft.available && ft.push_pull_n != null) {
+    const v = ft.push_pull_n;
+    $("tele-ft-label").textContent = "Push / pull";
+    ftEl.textContent = `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} N`;
+    ftEl.className = Math.abs(v) < 0.5 ? "" : v > 0 ? "push" : "pull";
+  } else {
+    const g = S.force_guard || {};
+    $("tele-ft-label").textContent = "Contact (est.)";
+    ftEl.textContent = g.contact_n == null ? "–" : `${g.contact_n.toFixed(0)} N`;
+    ftEl.className = g.level === "red" ? "pull" : g.level === "yellow" ? "warn" : "";
+  }
+
+  // ---- mode chips
+  const env = $("chip-env");
+  env.textContent = S.read_only ? "Monitor · read-only" : S.mock ? "Mock robot" : "Real robot";
+  env.className = `cb-chip ${S.read_only ? "monitor" : S.mock ? "mock" : "real"}`;
+  $("chip-try").classList.toggle("hidden", !S.try);
+  if (S.try) $("chip-try").textContent = `Try · ${S.try.elapsed_s.toFixed(0)} s`;
+  $$(".mock-panel").forEach((p) => p.classList.toggle("hidden", !S.mock));
+  $("driver-text").textContent = S.read_only ? "Watching only"
+    : L.you_are_driver ? `Driving · ${myName}`
+    : L.driver_name ? `View only · ${L.driver_name} drives` : "No driver";
   $("btn-take").classList.toggle("hidden", L.you_are_driver || S.read_only);
   $("btn-take").textContent = L.driver_name ? "Take over…" : "Take control";
   $("btn-release").classList.toggle("hidden", !L.you_are_driver);
 
-  $("banner").className = `banner ${st.level}`;  // always shown: no layout jump
-  $("banner-text").textContent = !S.read_only ? `${st.text} → ${st.next}`
-    : ["red", "amber"].includes(st.level) ? `${st.text} (monitor mode: handle this at the cell or in the control UI)`
-    : `${st.text} · watching only: this UI sends no commands (STOP still works)`;
-  if (S.read_only) $("status-next").textContent = "Monitor mode · read-only";
+  // ---- the action needed now sits next to the state (no extra banner row)
   const drv = L.you_are_driver;
   $("banner-recover").classList.toggle("hidden", !(drv && (st.code === "estop" || st.code === "protective_stop")));
   $("banner-enable").classList.toggle("hidden", !(drv && st.code === "disabled"));

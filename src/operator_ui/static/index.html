@@ -8,38 +8,38 @@
 </head>
 <body>
 
-<header id="topbar">
-  <div class="status-block">
+<header id="topbar" class="cbar">
+  <div class="cb-brand"><b>C-06</b><span>Cable insertion</span></div>
+  <div class="cb-state">
     <span id="light" class="light grey" aria-hidden="true"></span>
-    <div>
-      <div id="status-text" class="status-text">Connecting…</div>
-      <div id="status-next" class="status-next">Waiting for the backend.</div>
+    <div class="cb-st">
+      <b id="status-text">Connecting…</b>
+      <span id="status-next">Waiting for the backend.</span>
+    </div>
+    <div class="cb-actions">
+      <button id="banner-recover" class="cb-btn danger hidden">Recover…</button>
+      <button id="banner-enable" class="cb-btn hidden">Enable motors</button>
+      <button id="banner-freedrive-off" class="cb-btn hidden">Freedrive off</button>
     </div>
   </div>
-  <div class="facts" id="facts">
-    <span>age <b id="f-age">–</b></span>
-    <span>mode <b id="f-mode">–</b></span>
-    <span>motors <b id="f-enabled">–</b></span>
-    <span id="f-try" class="try-badge hidden"></span>
-    <span id="f-mock" class="mock-badge hidden">MOCK</span>
-    <span id="f-monitor" class="monitor-badge hidden" title="Read-only: the UI sends no commands to the robot (except STOP)">MONITOR · read-only</span>
+  <div class="cb-tele" aria-label="Live telemetry">
+    <div class="k" title="Age of the robot data (lower is fresher)"><span>Link</span><b id="tele-age">–</b></div>
+    <div class="k" title="Robot controller mode"><span>Mode</span><b id="tele-mode">–</b></div>
+    <div class="k" title="Measured push (+) / pull (-) at the fingertips; contact estimate if the sensors are missing"><span id="tele-ft-label">Push / pull</span><b id="tele-ft">–</b></div>
   </div>
-  <div class="control-block">
-    <div id="driver-text" class="driver-text">No driver</div>
-    <button id="btn-take" class="btn">Take control</button>
-    <button id="btn-release" class="btn ghost hidden">Release</button>
+  <div class="cb-mode">
+    <span id="chip-driver" class="cb-chip"><span id="driver-text">No driver</span></span>
+    <span class="cb-chip-row">
+      <span id="chip-env" class="cb-chip">–</span>
+      <span id="chip-try" class="cb-chip try hidden"></span>
+    </span>
+  </div>
+  <div class="cb-control">
+    <button id="btn-take" class="cb-btn">Take control</button>
+    <button id="btn-release" class="cb-btn ghost hidden">Release</button>
   </div>
   <button id="btn-stop" class="stop" title="STOP (Space or Esc)">STOP<small>Space</small></button>
 </header>
-
-<div id="banner" class="banner hidden">
-  <span id="banner-text"></span>
-  <span class="banner-actions">
-    <button id="banner-recover" class="btn danger hidden">Recover…</button>
-    <button id="banner-enable" class="btn hidden">Enable motors</button>
-    <button id="banner-freedrive-off" class="btn hidden">Freedrive off</button>
-  </span>
-</div>
 
 <nav id="tabs">
   <button class="tab active" data-tab="cell">Cell</button>
@@ -48,8 +48,7 @@
   <button class="tab" data-tab="record">Record</button>
   <button class="tab" data-tab="log">Log</button>
   <button class="tab demo-tab" data-tab="demo">▶ Demo</button>
-  <span class="now-next"><span class="muted">Now:</span> <b id="now">–</b>
-    <span class="muted next-label">Next:</span> <b id="next">–</b></span>
+
 </nav>
 
 <!-- ================================================================ CELL -->
