@@ -49,6 +49,13 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
     "Calibrate direction" (pull the gripped cable by hand) -> configs/fingertip.json. Zeroed automatically at try
     start, before extract and at the insert approach. Peak push/pull per try in tries.csv. `CELL_FINGERTIP=0` turns it off.
     The arm's own `estimated_tcp_wrench` (motor currents) drifts several N at standstill: display / coarse guard only.
+  - Remote 3D tab (`static/remote.js`): live 3D twin of the 850 (three.js + urdf-loader, vendored in
+    `static/vendor/`, no internet needed) driven by the real joint angles; drag a target (move/rotate), the backend
+    checks it (`/api/remote/check`: max 100 mm and 30° per Go, z floor) and moves only on Go (`/api/remote/go`,
+    straight `move_l` through `_submit`: speed cap, force guard, STOP, read-only lock).
+  - `static/robot/uf850.urdf`: our own URDF from UFACTORY's published 850 kinematics + C-06's 229 mm TCP; FK checked
+    against the real robot: 2.5 mm / 0.2°. Meshes `static/robot/uf850/visual/` are UFACTORY's (BSD-3, LICENSE kept);
+    NOT from Forgis' proprietary files. `kinematics.py` (FK + IK) is used by the mock only.
 - `scripts/connect_check.py` – read-only connection check.
 - `tests/` – `python -m pytest tests -q` (mock only, no robot).
 - UX plan: `docs/ui/UX_PLAN.md`.

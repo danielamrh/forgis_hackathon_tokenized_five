@@ -343,3 +343,33 @@ body.demo-mode .cb-st b { font-size: 26px; }
 @media (max-width: 1000px) { #topbar.cbar { flex-wrap: wrap; } .cb-tele { display: none; } }
 /* demo: the big title IS the state, so the bar keeps only brand, telemetry and STOP (no repetition) */
 body.demo-mode .cb-state { visibility: hidden; }
+
+/* ================= Remote tab (3D twin) ================= */
+.screen.remote { grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr); }
+.rm-left { min-width: 0; }
+.rm-view { position: relative; height: calc(100vh - 150px); min-height: 420px; border-radius: var(--radius);
+  overflow: hidden; border: 1px solid var(--line); background: #e9edf1; }
+.rm-view canvas { display: block; width: 100%; height: 100%; }
+.rm-top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between;
+  align-items: center; gap: 10px; pointer-events: none; }
+.rm-top > * { pointer-events: auto; }
+.rm-views button { background: rgba(255,255,255,.9); }
+.rm-legend { background: rgba(255,255,255,.88); border-radius: 6px; padding: 4px 10px; font-size: 12px; color: var(--muted);
+  display: flex; align-items: center; gap: 6px; }
+.lg { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-left: 6px; }
+.lg.live { background: #e6e6e6; border: 1px solid #9aa3ad; } .lg.tgt { background: rgba(37,99,235,.45); }
+.lg.push { background: #2563eb; } .lg.pull { background: #e8590c; }
+.rm-bottom { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; gap: 14px; font-size: 12px;
+  color: #4b5562; pointer-events: none; flex-wrap: wrap; }
+.rm-bottom > span { background: rgba(255,255,255,.85); border-radius: 4px; padding: 2px 8px; }
+.rm-bottom > span:empty { display: none; }
+.rm-kv { display: flex; gap: 10px; font-size: 14px; margin: 4px 0; align-items: baseline; }
+.rm-kv span { color: var(--muted); width: 52px; flex: none; }
+.rm-kv b { font-family: ui-monospace, Consolas, monospace; font-weight: 500; font-variant-numeric: tabular-nums; }
+.rm-joints { font-size: 12.5px; line-height: 1.5; }
+.rm-checks { list-style: none; margin: 8px 0; padding: 0; font-size: 13.5px; }
+.rm-checks li { padding: 3px 0 3px 22px; position: relative; }
+.rm-checks li.ok::before { content: "✓"; position: absolute; left: 4px; color: var(--green); font-weight: 700; }
+.rm-checks li.bad::before { content: "✗"; position: absolute; left: 4px; color: var(--red); font-weight: 700; }
+.rm-checks li.bad { color: #8a1c1a; }
+#rm-go:disabled { opacity: .45; }

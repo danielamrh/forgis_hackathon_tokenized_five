@@ -1,0 +1,75 @@
+<?xml version="1.0"?>
+<!--
+  UFactory 850 for the operator UI's 3D view (display only, no dynamics).
+  Kinematics: UFACTORY's published default kinematics of the 850 (xarm_ros2, uf850).
+  Meshes: robot/uf850/visual/*.stl, Copyright (c) 2018 UFACTORY Inc., BSD 3-Clause, see robot/uf850/LICENSE.
+  Joint names J1..J6 match the cell's state()["joint_names"].
+  tcp: 229 mm from the flange (C-06's measured tool point, RG2-FT with wrist camera).
+-->
+<robot name="uf850">
+  <material name="uf_white"><color rgba="0.93 0.93 0.93 1"/></material>
+  <material name="uf_grey"><color rgba="0.55 0.57 0.6 1"/></material>
+
+  <link name="base">
+    <visual><geometry><mesh filename="uf850/visual/link_base.stl"/></geometry><material name="uf_white"/></visual>
+  </link>
+  <link name="link1">
+    <visual><geometry><mesh filename="uf850/visual/link1.stl"/></geometry><material name="uf_white"/></visual>
+  </link>
+  <link name="link2">
+    <visual><geometry><mesh filename="uf850/visual/link2.stl"/></geometry><material name="uf_white"/></visual>
+  </link>
+  <link name="link3">
+    <visual><geometry><mesh filename="uf850/visual/link3.stl"/></geometry><material name="uf_white"/></visual>
+  </link>
+  <link name="link4">
+    <visual><geometry><mesh filename="uf850/visual/link4.stl"/></geometry><material name="uf_white"/></visual>
+  </link>
+  <link name="link5">
+    <visual><geometry><mesh filename="uf850/visual/link5.stl"/></geometry><material name="uf_white"/></visual>
+  </link>
+  <link name="link6">
+    <visual><geometry><mesh filename="uf850/visual/link6.stl"/></geometry><material name="uf_grey"/></visual>
+  </link>
+  <link name="tool0"/>
+  <link name="tcp"/>
+
+  <joint name="J1" type="revolute">
+    <parent link="base"/><child link="link1"/>
+    <origin xyz="0 0 0.364" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <limit lower="-6.2832" upper="6.2832" effort="0" velocity="3.14"/>
+  </joint>
+  <joint name="J2" type="revolute">
+    <parent link="link1"/><child link="link2"/>
+    <origin xyz="0 0 0" rpy="1.5708 -1.5708 0"/><axis xyz="0 0 1"/>
+    <limit lower="-2.3038" upper="2.3038" effort="0" velocity="3.14"/>
+  </joint>
+  <joint name="J3" type="revolute">
+    <parent link="link2"/><child link="link3"/>
+    <origin xyz="0.39 0 0" rpy="-3.1416 0 -1.5708"/><axis xyz="0 0 1"/>
+    <limit lower="-4.2237" upper="0.0611" effort="0" velocity="3.14"/>
+  </joint>
+  <joint name="J4" type="revolute">
+    <parent link="link3"/><child link="link4"/>
+    <origin xyz="0.15 0.426 0" rpy="-1.5708 0 0"/><axis xyz="0 0 1"/>
+    <limit lower="-6.2832" upper="6.2832" effort="0" velocity="3.14"/>
+  </joint>
+  <joint name="J5" type="revolute">
+    <parent link="link4"/><child link="link5"/>
+    <origin xyz="0 0 0" rpy="-1.5708 0 0"/><axis xyz="0 0 1"/>
+    <limit lower="-2.1642" upper="2.1642" effort="0" velocity="3.14"/>
+  </joint>
+  <joint name="J6" type="revolute">
+    <parent link="link5"/><child link="link6"/>
+    <origin xyz="0 -0.09 0" rpy="1.5708 0 0"/><axis xyz="0 0 1"/>
+    <limit lower="-6.2832" upper="6.2832" effort="0" velocity="3.14"/>
+  </joint>
+  <joint name="tool0_joint" type="fixed">
+    <parent link="link6"/><child link="tool0"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <joint name="tcp_joint" type="fixed">
+    <parent link="tool0"/><child link="tcp"/>
+    <origin xyz="0 0 0.229" rpy="0 0 0"/>
+  </joint>
+</robot>

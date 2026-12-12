@@ -272,6 +272,9 @@ class RobotService:
             "tcp_mm": [round(v * 1000, 1) for v in pose[:3]] if len(pose) >= 3 else None,
             "rpy_deg": [round(v, 1) for v in quat_to_rpy_deg(pose[3:7])] if len(pose) >= 7 else None,
             "joints_deg": [round(math.degrees(v), 1) for v in st.get("position") or [] if not isnan(v)],
+            "joints_rad": [round(v, 5) for v in st.get("position") or [] if not isnan(v)],
+            "joint_names": st.get("joint_names") or self.capabilities.get("joint_names") or [],
+            "tcp_pose": [round(v, 6) for v in pose] if len(pose) >= 7 else None,
             "wrench_available": bool(wrench) and not all(isnan(v) for v in wrench),
             "force_est_N": [round(v, 2) if v is not None else None for v in force],
             "force_source": "F/T sensor" if bool(wrench) and not all(isnan(v) for v in wrench)
@@ -485,6 +488,48 @@ class RobotService:
         self._check_z(target)
         v = self._clamp_lin(speed)
         self._submit(who, label, lambda: self.cell.move_l(target, speed=v))
+
+    def check_target(self, pose) -> dict:
+        """Checks for a Remote-tab target, without moving: distance, rotation, z floor, valid numbers.
+        Returns {"ok", "reasons": [...], "distance_mm", "rotation_deg", "pose"} (pose normalised)."""
+        reasons = []
+        try:
+            p = [float(v) for v in pose]
+        except (TypeError, ValueError):
+            return {"ok": False, "reasons": ["Target is not a pose."], "distance_mm": None, "rotation_deg": None}
+        if len(p) != 7 or any(math.isnan(v) or math.isinf(v) for v in p):
+            return {"ok": False, "reasons": ["Target is not a pose."], "distance_mm": None, "rotation_deg": None}
+        n = math.sqrt(sum(v * v for v in p[3:])) or 1.0
+        p[3:] = [v / n for v in p[3:]]
+        cur = self._state.get("tcp_pose")
+        if not cur or any(isnan(v) for v in cur):
+            return {"ok": False, "reasons": ["No valid tool pose from the robot."], "distance_mm": None,
+                    "rotation_deg": None, "pose": p}
+        dist = math.dist(cur[:3], p[:3]) * 1000
+        dot = abs(sum(a * b for a, b in zip(cur[3:7], p[3:7])))
+        rot = math.degrees(2 * math.acos(min(1.0, dot)))
+        if dist > self.lim.max_remote_mm:
+            reasons.append(f"Too far: {dist:.0f} mm (max {self.lim.max_remote_mm:.0f} mm per Go).")
+        if rot > self.lim.max_remote_deg:
+            reasons.append(f"Turns too much: {rot:.0f}° (max {self.lim.max_remote_deg:.0f}° per Go).")
+        if self.lim.z_min is not None and p[2] < self.lim.z_min:
+            reasons.append(f"Below the floor: z {p[2]*1000:.0f} mm < {self.lim.z_min*1000:.0f} mm.")
+        if dist < 0.5 and rot < 0.5:
+            reasons.append("Target is where the tool already is.")
+        return {"ok": not reasons, "reasons": reasons, "distance_mm": round(dist, 1), "rotation_deg": round(rot, 1),
+                "pose": p}
+
+    def move_to_target(self, who: str, pose, speed: float | None = None) -> dict:
+        """Remote tab "Go": straight move to a dragged target, after the same checks the preview shows."""
+        self._guard_motion()
+        chk = self.check_target(pose)
+        if not chk["ok"]:
+            raise Refused(chk["reasons"][0])
+        p = chk["pose"]
+        v = self._clamp_lin(speed)
+        label = f"remote go {chk['distance_mm']:.0f} mm" + (f", {chk['rotation_deg']:.0f}°" if chk["rotation_deg"] >= 1 else "")
+        self._submit(who, label, lambda: self.cell.move_l(p, speed=v))
+        return chk
 
     def gripper(self, who: str, action: str, width_mm: float | None = None, force_n: float | None = None) -> None:
         self._guard_motion(need_ready=False)

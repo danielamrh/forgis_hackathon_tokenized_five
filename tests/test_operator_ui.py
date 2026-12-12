@@ -396,7 +396,8 @@ def test_monitor_mode_sends_nothing(tmp_path, monkeypatch):
                         ("/api/gripper", {"action": "open"}), ("/api/freedrive", {"on": True}),
                         ("/api/skills/run", {"kind": "full"}), ("/api/record/start", {"task": "x"}),
                         ("/api/jog/start", {}), ("/api/poses/save", {"name": "home"}),
-                        ("/api/zfloor", {"action": "set"}), ("/api/recover", {})]:
+                        ("/api/zfloor", {"action": "set"}), ("/api/recover", {}),
+                        ("/api/remote/go", {"pose": [0.3, -0.2, 0.25, 1, 0, 0, 0]})]:
         r = c.post(path, json={**body, **extra})
         assert r.status_code == 403 and r.json()["code"] == "read_only", path
     # the robot service refuses too, even if an endpoint forgot the check
@@ -442,3 +443,49 @@ def test_vertical_port_offsets_are_plain_xy():
     a, t = [0.4, -0.1, 0.135], [0.4, -0.1, 0.12]
     assert perpendicular_offset(a, t, 2, 0.5) == pytest.approx([0.0005, 0.0, 0.0])
     assert perpendicular_offset(a, t, 3, 0.5) == pytest.approx([0.0, 0.0005, 0.0])
+
+
+# ----------------------------------------------------------------------------- Remote tab
+
+def test_remote_check_and_go(env):
+    c, cell, _ = env
+    ready(c)
+    cur = status(c)["tcp_pose"]
+    near = list(cur); near[0] += 0.03                                      # 30 mm
+    far = list(cur); far[0] += 0.2                                         # 200 mm
+    chk = c.post("/api/remote/check", json={"pose": near}).json()["result"]
+    assert chk["ok"] and chk["distance_mm"] == pytest.approx(30, abs=0.5)
+    bad = c.post("/api/remote/check", json={"pose": far}).json()["result"]
+    assert not bad["ok"] and "Too far" in bad["reasons"][0]
+    assert c.post("/api/remote/go", json={"client": "A", "pose": far}).status_code == 409
+    assert c.post("/api/remote/go", json={"client": "B", "pose": near}).status_code == 403   # viewer
+    assert c.post("/api/remote/go", json={"client": "A", "pose": near, "speed": 0.05}).status_code == 200
+    wait(lambda: status(c)["busy"] is None and abs(cell.tcp_pose[0] - near[0]) < 1e-6)
+
+
+def test_remote_rotation_and_floor_limits(env):
+    c, cell, _ = env
+    ready(c)
+    import math
+    cur = status(c)["tcp_pose"]
+    a = math.radians(45)                                                   # 45° about z: over the 30° limit
+    q = [math.cos(a / 2) * cur[3] - math.sin(a / 2) * cur[4], math.cos(a / 2) * cur[4] + math.sin(a / 2) * cur[3],
+         math.cos(a / 2) * cur[5] + math.sin(a / 2) * cur[6], math.cos(a / 2) * cur[6] - math.sin(a / 2) * cur[5]]
+    r = c.post("/api/remote/check", json={"pose": cur[:3] + q}).json()["result"]
+    assert not r["ok"] and "Turns too much" in r["reasons"][0]
+    c.post("/api/zfloor", json={"client": "A", "action": "set"})
+    low = list(cur); low[2] -= 0.01
+    r = c.post("/api/remote/check", json={"pose": low}).json()["result"]
+    assert not r["ok"] and "floor" in r["reasons"][0]
+    assert c.post("/api/remote/check", json={"pose": [1, 2]}).json()["result"]["ok"] is False
+
+
+def test_remote_go_needs_estop_ack(env):
+    c, _, _ = env
+    c.post("/api/control/take", json={"client": "A", "name": "Alice"})
+    c.post("/api/ack", json={"client": "A"})
+    c.post("/api/enable", json={"client": "A", "on": True})
+    wait(lambda: status(c)["status"]["code"] == "ready")
+    c.post("/api/control/take", json={"client": "C", "name": "Cleo", "force": True})
+    cur = status(c)["tcp_pose"]; near = list(cur); near[1] += 0.01
+    assert c.post("/api/remote/go", json={"client": "C", "pose": near}).status_code == 428

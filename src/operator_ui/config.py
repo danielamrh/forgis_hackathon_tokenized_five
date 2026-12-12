@@ -54,6 +54,8 @@ class Limits:
     max_jog_deg: float = 5.0
     z_min: float | None = None        # m, base frame. The cell has NO workspace box: this is our floor.
     stale_s: float = 0.5              # robot data older than this disables motion
+    max_remote_mm: float = 100.0      # Remote tab: largest move to a dragged target, one "Go"
+    max_remote_deg: float = 30.0      # Remote tab: largest orientation change, one "Go"
     # Contact force (N, above the free-air zero) that stops the arm, per step. START VALUES: tune on the robot.
     # "default" = jog and gripper, "transfer" also covers "go to pose". See force_guard.py.
     force_stop_n: dict = field(default_factory=lambda: {

@@ -46,7 +46,7 @@ function connectWs() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws?client=${encodeURIComponent(clientId)}&name=${encodeURIComponent(myName)}`);
   ws.onopen = () => { wsOk = true; };
-  ws.onmessage = (ev) => { S = JSON.parse(ev.data); pushHistory(); render(); };
+  ws.onmessage = (ev) => { S = JSON.parse(ev.data); pushHistory(); render(); window.dispatchEvent(new Event("c06-status")); };
   ws.onclose = () => { wsOk = false; render(); setTimeout(connectWs, 1000); };
   ws.onerror = () => ws.close();
   setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: "hb", name: myName })); }, 5000);
@@ -933,6 +933,9 @@ document.addEventListener("keydown", (e) => {
     else if (!e.repeat) toast(motionBlock(), true);
   }
 });
+
+// helpers for remote.js (the 3D Remote tab is an ES module)
+window.c06 = { status: () => S, api, toast, motionBlock, driverBlock };
 
 // ------------------------------------------------------------------ start
 connectWs();
