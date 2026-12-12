@@ -1,1 +1,55 @@
 # Forgis Hackathon: Cable Insertion
+
+Forgis x NVIDIA Physical AI Hackathon, Schlieren, 12–13 Dec 2026. Challenge **C02 Cable Insertion**.
+
+**Cell C-06:** UFactory 850 + OnRobot RG2-FT (beta), wrist camera + fixed cam3.
+
+**Task:** pull both cable ends (LC duplex end, SC duplex end) out of the start holders and insert them into **Port A** (network card / SFP cage) and **Port B** (SC duplex adapter on rail). Pass = fully seated and stays in when tugged.
+
+## Approach overview
+
+📄 **Full comparison (PDF):** [docs/C02_Cable_Insertion_Approach_Overview.pdf](docs/C02_Cable_Insertion_Approach_Overview.pdf)
+
+The PDF compares 3–5 approaches per robot step (pros, cons, known challenges, evidence from studies). Approaches are ranked by expected judges' score within 32 h (Demonstration, Run quality, Pipeline, UI, Creativity). Values marked *[est.]* in the PDF are team estimates, not measurements.
+
+### Recommended approach per step
+
+| Step | What happens | Recommended approach |
+|---|---|---|
+| 0 | Calibrate cameras to the robot | ChArUco hand-eye calibration (`cell.calibrate` / OpenCV `calibrateHandEye`), recalibrate after any camera move |
+| 1 | Locate board, holders and ports | ArUco markers + rail constraint (board = x, y, yaw; each holder = 1 position along its rail) |
+| 2 | Grasp the cable end | Taught grasp relative to holder + custom printed fingertips (form-fit, push shoulder) + wrist-cam orientation check |
+| 3 | Extract from start socket | Latch-aware scripted pull along the tilted holder axis, force-capped |
+| 4 | Transfer between ports | End A first, then End B, on planned arc paths (`move_c`) |
+| 5 | Align above the port | Pose from Step 1 → wrist-cam visual servoing, optionally a learned BC residual from SpaceMouse demos |
+| 6 | Insert (critical step) | Force-guarded descent + spiral search + force cap + seat signature |
+| 7 | Verify seated | Force signature (rise → drop at click → hard stop) + tug on boot/cable, plus camera check |
+| 8 | Recovery | Explicit state machine: timeout → `stop()` → `recover()` → back off → re-locate → retry, retries shown on UI |
+
+### NVIDIA pipeline
+
+SpaceMouse demos via `record_start` (MCAP) → Cosmos Transfer augmentation on Brev → small BC residual → deployed inside the scripted safety envelope (or shadow mode). Isaac Sim uf850 twin for path checks.
+
+### Biggest risk
+
+SFP insertion force (up to 40 N) is at the RG2-FT grip limit (3–40 N). If End A includes the SFP module, a fingertip design that pushes on a shoulder is priority #1.
+
+### Open questions for Forgis
+
+1. Port A = SFP module into cage, or LC plug into an already seated module?
+2. Which part is tugged during the pass check?
+3. Is the wrench from the RG2-FT beta fingertips, and at what rate?
+4. Are printed fingertips and fiducial stickers allowed?
+5. What is randomized: holders on rails, the whole board, or both?
+6. Is there a C02 baseline policy + dataset?
+
+## Repository structure
+
+```
+configs/   configuration files
+data/      recordings and datasets
+docs/      documentation (approach overview PDF)
+scripts/   helper scripts
+src/       source code
+tests/     tests
+```
