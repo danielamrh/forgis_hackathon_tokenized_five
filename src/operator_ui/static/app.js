@@ -272,7 +272,7 @@ const STEP_BADGE = {
   locate: { cls: "vision", text: "taught poses · vision next", tip: "Uses the taught poses. ArUco + rail constraint is planned." },
   align: { cls: "vision", text: "taught pose · servoing next", tip: "No wrist-camera servoing yet: goes to the taught approach pose." },
   verify: { cls: "partial", text: "release + retreat · tug manual", tip: "Opens and retreats. The automatic force tug test is not built yet." },
-  extract: { cls: "partial", text: "straight up only", tip: "Pulls straight up: assumes vertical holders, no latch handling yet." },
+  extract: { cls: "partial", text: "along taught axis · no latch", tip: "Pulls straight back to the approach pose (teach it on the tilted holder's axis). No latch handling yet." },
 };
 const MARK = { pending: " ", active: "▶", done: "✓", failed: "✗", skipped: "–" };
 

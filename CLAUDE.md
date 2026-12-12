@@ -15,6 +15,18 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
 - Foxglove: `ws://<cell>:8765`, layout in ForgisX/Hackathon-NvidiaxForgis-December `foxglove/cell_layout.json` (cams, 3D, robot_status, hand-eye calibration buttons). Its buttons bypass our UI's controller lock: developers only.
 - No SpaceMouse/DualShock on the Jetson yet (jog_start refused).
 
+## Task board (from photos, 12 Dec)
+- End A = the whole **SFP module** (Delock 86199, SFP+ 10G 850 nm, bail latch) with the LC duplex plug in it →
+  Port A = an SFP cage on a network card standing vertically on the board. Up to 40 N insertion (SFP MSA).
+- End B = **SC duplex** plug (red/black boots, white duplex clip) → Port B = blue SC duplex adapter in a clamp
+  on a rail, open at the top (vertical insertion).
+- Both start holders are 3D-printed, **tilted**, on **rotatable round bases** that slide in rails. Approach poses
+  must lie on the holder axis; re-teach (or use vision) when a holder is turned or moved.
+- RG2-FT fingertips are round sensor pads; team prototype: printed caps with a deep pocket + push shoulder (SFP,
+  Mode A) and a wide tip pocket (SC, Mode B).
+- Calibration board on the table: **ChArUco 5 × 7, square 30 mm, marker 22 mm**. Black tape crosses mark positions.
+- Exact holder angle, pad diameter and SFP cage direction: measure at the cell (not readable from the photos).
+
 ## Safety rules (always)
 - Nothing moves the real robot unless a person is at the e-stop. Start slow: ≤ 0.1 rad/s, ≤ 0.05 m/s.
 - Never raise speed limits above the cell's own. One driver at a time.
@@ -27,8 +39,9 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
   - `tries.py` – try log → `data/tries.csv` (mock: `tries_mock.csv`) + counters. Peak force is tared at try start (the force estimate has a ~5 N resting offset).
   - `skills.py` – skill runner: steps locate→grasp→extract→transfer→align→insert→verify per end (A, B), retries,
     recovery, live state for the UI. Step functions are BASELINES on taught poses; replace them (vision, tug test),
-    keep the runner. Insert = guarded 1 mm descent, force cap 15 N, spiral search on jams (the spiral advances only
-    after a jam, not after a protective stop). STOP cancels a run and is never retried.
+    keep the runner. Insert = guarded 1 mm steps along approach_port_X → port_X (any direction, also tilted),
+    force cap 15 N, spiral search perpendicular to that axis on jams (the spiral advances only after a jam, not
+    after a protective stop). STOP cancels a run and is never retried.
 - `scripts/connect_check.py` – read-only connection check.
 - `tests/` – `python -m pytest tests -q` (mock only, no robot).
 - UX plan: `docs/ui/UX_PLAN.md`.

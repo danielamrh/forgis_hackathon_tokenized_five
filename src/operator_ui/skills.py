@@ -156,7 +156,8 @@ def step_grasp(ctx: SkillContext, end: str):
 
 
 def step_extract(ctx: SkillContext, end: str):
-    # straight up to the approach pose (holder axis assumed vertical; TODO: tilted holder axis, latch-aware pull)
+    # Straight line back to the approach pose. The start holders are TILTED: teach approach_start_X on the
+    # holder's axis, then this pulls along that axis. TODO: latch handling (LC/SFP bail, SC housing).
     ctx.move_l(ctx.pose(f"approach_start_{end}")["tcp_pose"], ctx.p.approach_speed / 3)
 
 
@@ -169,26 +170,63 @@ def step_align(ctx: SkillContext, end: str):
     ctx.event("visual servoing not connected yet: taught pose used")  # TODO: wrist-cam servoing (PDF step 5)
 
 
-def step_insert(ctx: SkillContext, end: str):
-    """Guarded descent from the approach pose to the port pose, 1 mm at a time, force-capped.
+def perpendicular_offset(approach, target, attempt: int, step_mm: float) -> list[float]:
+    """Spiral offset (m, xyz) in the plane PERPENDICULAR to the insertion axis approach→target.
 
-    Retry k shifts both poses in xy along a square spiral (spiral search, PDF step 6).
+    For a vertical port this is plain x/y. For a tilted port (SFP cage on the vertical card, tilted holders)
+    a pure x/y offset would also move the plug along the axis, so the offset is built from two unit vectors
+    orthogonal to the axis.
+    """
+    i, j = spiral_offset(attempt, step_mm)
+    if i == 0 and j == 0:
+        return [0.0, 0.0, 0.0]
+    a = [t - s for s, t in zip(approach[:3], target[:3])]
+    n = math.sqrt(sum(v * v for v in a)) or 1.0
+    a = [v / n for v in a]
+    # u: base x (or y if the axis runs along x) made perpendicular to the axis; for a vertical port u = +x
+    ref = [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0]
+    d = sum(r * v for r, v in zip(ref, a))
+    u = [r - d * v for r, v in zip(ref, a)]
+    nu = math.sqrt(sum(v * v for v in u)) or 1.0
+    u = [v / nu for v in u]
+    w = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]]
+    if a[2] < 0 and abs(a[2]) > 0.9:  # vertical, pushing down: keep w = +y so offsets read as plain x / y
+        w = [-v for v in w]
+    return [i * u[k] + j * w[k] for k in range(3)]
+
+
+def insert_waypoints(approach, target, step_mm: float) -> list[list[float]]:
+    """Points every ~step_mm along the straight line approach→target (any direction), orientation of target."""
+    dist = math.dist(approach[:3], target[:3])
+    steps = max(1, int(math.ceil(dist * 1000 / step_mm)))
+    pts = []
+    for k in range(1, steps + 1):
+        f = k / steps
+        p = list(target)
+        p[:3] = [a + (t - a) * f for a, t in zip(approach[:3], target[:3])]
+        pts.append(p)
+    return pts
+
+
+def step_insert(ctx: SkillContext, end: str):
+    """Guarded insertion from the approach pose to the port pose, ~1 mm at a time, force-capped.
+
+    Works along ANY axis: the line from approach_port_X to port_X is the insertion direction (vertical for
+    the SC adapter, tilted/horizontal for the SFP cage). Teach approach_port_X ON that axis.
+    Retry k shifts both poses perpendicular to the axis along a square spiral (spiral search, PDF step 6).
     """
     approach = list(ctx.pose(f"approach_port_{end}")["tcp_pose"])
     target = list(ctx.pose(f"port_{end}")["tcp_pose"])
-    dx, dy = spiral_offset(ctx.spiral, ctx.p.spiral_step_mm)
+    off = perpendicular_offset(approach, target, ctx.spiral, ctx.p.spiral_step_mm)
     for p in (approach, target):
-        p[0] += dx
-        p[1] += dy
+        for k in range(3):
+            p[k] += off[k]
     if ctx.spiral > 1:
-        ctx.event(f"spiral search: offset {dx*1000:+.1f} / {dy*1000:+.1f} mm")
+        ctx.event(f"spiral search: offset {math.sqrt(sum(v * v for v in off)) * 1000:.1f} mm "
+                  f"perpendicular to the insertion axis")
     ctx.move_l(approach)
     f0 = ctx.force()
-    depth = approach[2] - target[2]
-    steps = max(1, int(math.ceil(depth * 1000 / ctx.p.insert_step_mm)))
-    for k in range(1, steps + 1):
-        p = list(target)
-        p[2] = approach[2] - depth * k / steps
+    for p in insert_waypoints(approach, target, ctx.p.insert_step_mm):
         ctx.move_l(p, ctx.p.insert_speed)
         f = ctx.force()
         if f0 and f and None not in f0 and None not in f:
@@ -196,7 +234,8 @@ def step_insert(ctx: SkillContext, end: str):
             ctx.runner.peak = max(ctx.runner.peak, contact)
             ctx.robot.tries.note_peak(contact)
             if contact > ctx.p.insert_force_n:
-                raise StepFailed(f"force limit {contact:.1f} N at {(approach[2] - p[2])*1000:.1f} mm depth")
+                depth = math.dist(approach[:3], p[:3]) * 1000
+                raise StepFailed(f"force limit {contact:.1f} N at {depth:.1f} mm depth")
 
 
 def step_verify(ctx: SkillContext, end: str):

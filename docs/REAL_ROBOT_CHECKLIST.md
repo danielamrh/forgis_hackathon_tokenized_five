@@ -53,15 +53,16 @@ Teach in this order. For each: guide the arm by hand → choose the name → **S
 | Pose | Where | Tip | Saved |
 |---|---|---|---|
 | `home` | safe pose high above the board | first, so you always have a way back | [ ] |
-| `approach_start_A` | 30–50 mm straight above the LC end in its holder | gripper open, fingers aligned with the plug | [ ] |
-| `start_A` | fingers around the LC plug housing (not the cable!) | exactly where it should close | [ ] |
-| `approach_port_A` | ~15 mm straight above Port A, plug aligned | the insert descends from here | [ ] |
-| `port_A` | plug fully seated in Port A | the insert's end depth | [ ] |
-| `approach_start_B` / `start_B` | same for the SC end | | [ ] |
-| `approach_port_B` / `port_B` | same for Port B | | [ ] |
+| `approach_start_A` | 30–50 mm back **along the tilted holder's axis** from the SFP module | gripper open, tilted like the holder, fingers aligned with the module | [ ] |
+| `start_A` | fingertip caps around the **SFP module** (Mode A pocket, shoulder behind the module) | exactly where it should close; never grip the LC cable | [ ] |
+| `approach_port_A` | ~15 mm in front of the **SFP cage**, on the cage's axis, module aligned | the insert moves along approach → port | [ ] |
+| `port_A` | SFP module fully seated in the cage | the insert's end point | [ ] |
+| `approach_start_B` / `start_B` | same for the SC duplex plug in its tilted holder (Mode B tip pocket, grip the housing body) | | [ ] |
+| `approach_port_B` / `port_B` | ~15 mm **straight above** the blue SC adapter / plug seated | Port B is vertical | [ ] |
 
-- [ ] **Approach poses straight above** their target (same X/Y, only Z higher). The baseline steps move in a straight line between them.
-- [ ] Check the holders: are they **vertical**? The baseline *extract* pulls straight up. If a holder is tilted → write it down, don't run *extract* on it yet.
+- [ ] **Each approach pose lies on the axis of its target** (the line approach → target is the pull or push direction). The start holders are **tilted** on rotatable bases, so their approach poses are tilted too; Port B is vertical; the SFP cage direction follows the card. Grasp, extract and insert all move in a straight line between the two poses.
+- [ ] Write down the holder angle (from vertical) and the SFP cage direction: the team needs them for the vision step.
+- [ ] End A is the **whole SFP module** (Delock 86199, with the LC plug in it), not only the LC plug. Insertion can need up to 40 N, the RG2-FT maximum: use the printed caps with the push shoulder, otherwise the module slips in the fingers.
 - [ ] Freedrive **OFF** (Teach tab) while holding the arm. Status turns green **Ready** (if *Motors off* → **Enable motors**).
 
 ## 5 · First motion: jog (10 min) – Cell tab
@@ -95,10 +96,10 @@ Watch the step chips and the events list. After each step: was it right? If not 
 
 - [ ] **1. locate** → "using taught poses". Fails only if a pose is missing.
 - [ ] **2. grasp** → goes to approach, opens, moves down, closes. Pass: "holding something", plug not rotated.
-- [ ] **3. extract** → pulls straight up to the approach pose. Pass: plug out of the holder, holder not dragged along. (LC needs its latch pressed: if it does not come out → STOP, write down.)
+- [ ] **3. extract** → pulls in a straight line back to `approach_start_A` (along the holder axis). Pass: module out of the holder, holder not dragged or rotated on its base. If it sticks → STOP, write down.
 - [ ] **4. transfer** → joint move to `approach_port_A`. Cable does not snag?
 - [ ] **5. align** → stays at the approach pose (vision not connected yet).
-- [ ] **6. insert** → descends 1 mm per step at 5 mm/s. Watch the force plot.
+- [ ] **6. insert** → moves 1 mm per step at 5 mm/s along approach → port (for the SFP cage this is not vertical). Watch the force plot.
   - Pass: reaches `port_A` depth, force stays < 15 N.
   - "force limit … N" → it backs off and tries the next spiral offset (up to 6 tries). Normal.
   - Write down the **peak force** of a good insert and of a jam → this tunes the 15 N limit.
@@ -130,4 +131,4 @@ Watch the step chips and the events list. After each step: was it right? If not 
 - [ ] Mean cycle time and success rate after the full runs (Log tab)
 - [ ] Anything to ask staff (cam3, SpaceMouse, workspace box, SFP vs. LC for Port A)
 
-Known limits of the current version: locate/align use taught poses only (no vision), verify does not tug automatically, extract assumes vertical holders, cam3 not started, no SpaceMouse on the cell yet.
+Known limits of the current version: locate/align use taught poses only (no vision), verify does not tug automatically, extract has no latch handling, cam3 not started, no SpaceMouse on the cell yet. Holders on rotatable bases: re-teach the start poses whenever a holder is turned or moved.

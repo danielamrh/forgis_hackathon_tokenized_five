@@ -407,3 +407,38 @@ def test_monitor_mode_sends_nothing(tmp_path, monkeypatch):
     assert commands == [], commands                      # only reads reached the cell
     assert c.post("/api/stop", json=body).status_code == 200   # STOP stays available
     wait(lambda: c.get("/api/camera/cam1.jpg").status_code == 200)
+
+
+# ----------------------------------------------------------------------------- tilted ports / holders
+
+def test_insert_follows_a_tilted_axis():
+    from src.operator_ui.skills import insert_waypoints
+    approach = [0.40, -0.10, 0.20, 1, 0, 0, 0]
+    target = [0.42, -0.10, 0.18, 1, 0, 0, 0]            # 45° tilted, 28.3 mm long
+    pts = insert_waypoints(approach, target, 1.0)
+    assert len(pts) == 29
+    assert pts[-1][:3] == pytest.approx(target[:3])
+    for p in pts:                                          # every point lies on the line (x - 0.40 == 0.20 - z)
+        assert (p[0] - 0.40) == pytest.approx(0.20 - p[2], abs=1e-9)
+        assert p[1] == pytest.approx(-0.10)
+
+
+def test_spiral_offset_is_perpendicular_to_the_axis():
+    import math
+    from src.operator_ui.skills import perpendicular_offset
+    for approach, target in [([0, 0, 0.2], [0, 0, 0.1]),        # vertical (SC adapter)
+                             ([0, 0, 0.2], [0.02, 0, 0.18]),    # 45° (tilted holder)
+                             ([0, 0, 0.2], [0.03, 0.01, 0.2])]: # horizontal (SFP cage from the side)
+        axis = [t - s for s, t in zip(approach, target)]
+        assert perpendicular_offset(approach, target, 1, 0.5) == [0.0, 0.0, 0.0]
+        for k in range(2, 8):
+            off = perpendicular_offset(approach, target, k, 0.5)
+            assert abs(sum(a * o for a, o in zip(axis, off))) < 1e-12
+            assert math.sqrt(sum(o * o for o in off)) > 0.0004
+
+
+def test_vertical_port_offsets_are_plain_xy():
+    from src.operator_ui.skills import perpendicular_offset
+    a, t = [0.4, -0.1, 0.135], [0.4, -0.1, 0.12]
+    assert perpendicular_offset(a, t, 2, 0.5) == pytest.approx([0.0005, 0.0, 0.0])
+    assert perpendicular_offset(a, t, 3, 0.5) == pytest.approx([0.0, 0.0005, 0.0])
