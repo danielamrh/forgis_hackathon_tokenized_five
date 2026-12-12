@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 COLUMNS = ["timestamp", "label", "step_reached", "peak_force_n", "retries", "recoveries",
-           "duration_s", "success", "note", "by"]
+           "duration_s", "success", "note", "by", "peak_push_n", "peak_pull_n"]
 STEPS = ["locate", "grasp", "extract", "transfer", "align", "insert", "verify"]
 
 
@@ -34,7 +34,7 @@ class TryLog:
             if self.current:
                 raise ValueError("A try is already running: end it first.")
             self.current = {"label": label[:60] or "manual", "by": by, "t0": time.time(), "step": "",
-                            "peak": 0.0, "retries": 0, "recoveries": 0}
+                            "peak": 0.0, "retries": 0, "recoveries": 0, "push": None, "pull": None}
             return dict(self.current)
 
     def step(self, name: str) -> None:
@@ -80,6 +80,17 @@ class TryLog:
             if self.current and contact_n > self.current["peak"]:
                 self.current["peak"] = contact_n
 
+    def note_push_pull(self, value_n: float) -> None:
+        """Measured fingertip push (+) / pull (-): keeps the largest push and the strongest pull of the try."""
+        with self._lock:
+            c = self.current
+            if not c:
+                return
+            if value_n > 0 and (c["push"] is None or value_n > c["push"]):
+                c["push"] = value_n
+            if value_n < 0 and (c["pull"] is None or value_n < c["pull"]):
+                c["pull"] = value_n
+
     def end(self, success: bool, note: str = "") -> dict:
         with self._lock:
             if not self.current:
@@ -96,8 +107,11 @@ class TryLog:
                 "success": "1" if success else "0",
                 "note": note[:200],
                 "by": c["by"],
+                "peak_push_n": "" if c.get("push") is None else f"{c['push']:.1f}",
+                "peak_pull_n": "" if c.get("pull") is None else f"{c['pull']:.1f}",
             }
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._migrate_header()
             new = not self.path.exists()
             with self.path.open("a", newline="", encoding="utf-8") as f:
                 w = csv.DictWriter(f, fieldnames=COLUMNS)
@@ -107,6 +121,21 @@ class TryLog:
             self.rows.append(row)
             self.current = None
             return row
+
+    def _migrate_header(self) -> None:
+        """An older tries.csv without the new columns is rewritten once with the full header."""
+        if not self.path.exists():
+            return
+        with self.path.open(newline="", encoding="utf-8") as f:
+            header = next(csv.reader(f), [])
+        if header == COLUMNS:
+            return
+        old = list(self.rows)
+        with self.path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
+            w.writeheader()
+            for r in old:
+                w.writerow({k: r.get(k, "") for k in COLUMNS})
 
     def cancel(self) -> None:
         with self._lock:
@@ -119,7 +148,8 @@ class TryLog:
             return None
         return {"label": c["label"], "step": c["step"], "elapsed_s": round(time.time() - c["t0"], 1),
                 "peak_force_n": round(c["peak"], 1), "retries": c["retries"], "recoveries": c["recoveries"],
-                "by": c["by"]}
+                "by": c["by"], "peak_push_n": None if c.get("push") is None else round(c["push"], 1),
+                "peak_pull_n": None if c.get("pull") is None else round(c["pull"], 1)}
 
     def counters(self) -> dict:
         rows = self.rows

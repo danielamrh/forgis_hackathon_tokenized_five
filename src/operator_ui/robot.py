@@ -13,6 +13,7 @@ Safety rules enforced here (not in the browser):
 from __future__ import annotations
 
 import csv
+import json
 import math
 import threading
 import time
@@ -22,7 +23,8 @@ from datetime import datetime
 
 from cell_api import CellError
 
-from .config import LOG_DIR, SNAP_DIR, Settings, poses_file, tries_file
+from .config import LOG_DIR, SNAP_DIR, Settings, fingertip_file, poses_file, tries_file
+from .fingertip import FingertipFT, FoxgloveSource, MockSource
 from .force_guard import MAX_LIMIT_N, MIN_LIMIT_N, ForceGuard
 from .geometry import jog_pose, quat_to_rpy_deg
 from .poses import PoseStore
@@ -130,12 +132,21 @@ class RobotService:
         self._busy_label_override: str | None = None   # the skill runner shows its current step here
         self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip)
         self.skills = SkillRunner(self)
+        # measured fingertip push/pull (RG2-FT pads), read-only from the cell's Foxglove bridge (or the mock)
+        self.fingertip = FingertipFT(fingertip_file(settings.mock))
+        self.fingertip.on_value = self.tries.note_push_pull
+        if settings.fingertip:
+            if settings.mock and hasattr(cell, "fingertip_wrench"):
+                self.fingertip.attach(MockSource(cell, self.fingertip.on_sample))
+            elif not settings.mock and settings.address:
+                self.fingertip.attach(FoxgloveSource(settings.address, settings.foxglove_port, self.fingertip.on_sample))
         self._rec: dict = {}
         self._jog: dict = {}
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self._log_path = LOG_DIR / f"actions_{datetime.now():%Y%m%d}.csv"
         threading.Thread(target=self._poll_state, name="state", daemon=True).start()
-        threading.Thread(target=self._poll_cameras, name="cameras", daemon=True).start()
+        for cam in settings.cameras:  # one thread per camera: a slow one (cam2, 1920x1200) must not slow the others
+            threading.Thread(target=self._poll_camera, args=(cam,), name=f"camera-{cam}", daemon=True).start()
 
     # ------------------------------------------------------------------ polling
     def _poll_state(self):
@@ -149,6 +160,10 @@ class RobotService:
                 st = self.cell.state()
                 if n % 2 == 0:
                     self._gripper = self.cell.gripper_state()
+                    g = self._gripper
+                    # open (> 50 mm) and empty: the pads touch nothing, so their Fz is the sensor offset
+                    if isinstance(g.get("width"), (int, float)) and g["width"] > 0.05 and not g.get("grip_detected"):
+                        self.fingertip.update_grip_zero()
                 if n % 10 == 0:
                     self._poll_slow()
                 self._state = st
@@ -177,15 +192,14 @@ class RobotService:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _poll_cameras(self):
+    def _poll_camera(self, cam: str):
         period = 1.0 / self.s.camera_fps
+        c = self._cams[cam]
         while self._running:
             t0 = time.time()
-            for cam in self.s.cameras:
-                c = self._cams[cam]
-                if not self._connected:
-                    c["error"] = "No connection"
-                    continue
+            if not self._connected:
+                c["error"] = "No connection"
+            else:
                 try:
                     c["jpg"] = self.cell.image(cam)
                     c["t"] = time.time()
@@ -258,11 +272,15 @@ class RobotService:
             "tcp_mm": [round(v * 1000, 1) for v in pose[:3]] if len(pose) >= 3 else None,
             "rpy_deg": [round(v, 1) for v in quat_to_rpy_deg(pose[3:7])] if len(pose) >= 7 else None,
             "joints_deg": [round(math.degrees(v), 1) for v in st.get("position") or [] if not isnan(v)],
+            "joints_rad": [round(v, 5) for v in st.get("position") or [] if not isnan(v)],
+            "joint_names": st.get("joint_names") or self.capabilities.get("joint_names") or [],
+            "tcp_pose": [round(v, 6) for v in pose] if len(pose) >= 7 else None,
             "wrench_available": bool(wrench) and not all(isnan(v) for v in wrench),
             "force_est_N": [round(v, 2) if v is not None else None for v in force],
             "force_source": "F/T sensor" if bool(wrench) and not all(isnan(v) for v in wrench)
                             else "estimate from motor currents",
             "force_guard": self.guard.status(),
+            "fingertip": self.fingertip.status(),
             "effort": [None if isnan(v) else round(v, 2) for v in effort] if effort else [],
             "poses": self.poses.summary(),
             "try": self.tries.live(),
@@ -472,6 +490,48 @@ class RobotService:
         v = self._clamp_lin(speed)
         self._submit(who, label, lambda: self.cell.move_l(target, speed=v))
 
+    def check_target(self, pose) -> dict:
+        """Checks for a Remote-tab target, without moving: distance, rotation, z floor, valid numbers.
+        Returns {"ok", "reasons": [...], "distance_mm", "rotation_deg", "pose"} (pose normalised)."""
+        reasons = []
+        try:
+            p = [float(v) for v in pose]
+        except (TypeError, ValueError):
+            return {"ok": False, "reasons": ["Target is not a pose."], "distance_mm": None, "rotation_deg": None}
+        if len(p) != 7 or any(math.isnan(v) or math.isinf(v) for v in p):
+            return {"ok": False, "reasons": ["Target is not a pose."], "distance_mm": None, "rotation_deg": None}
+        n = math.sqrt(sum(v * v for v in p[3:])) or 1.0
+        p[3:] = [v / n for v in p[3:]]
+        cur = self._state.get("tcp_pose")
+        if not cur or any(isnan(v) for v in cur):
+            return {"ok": False, "reasons": ["No valid tool pose from the robot."], "distance_mm": None,
+                    "rotation_deg": None, "pose": p}
+        dist = math.dist(cur[:3], p[:3]) * 1000
+        dot = abs(sum(a * b for a, b in zip(cur[3:7], p[3:7])))
+        rot = math.degrees(2 * math.acos(min(1.0, dot)))
+        if dist > self.lim.max_remote_mm:
+            reasons.append(f"Too far: {dist:.0f} mm (max {self.lim.max_remote_mm:.0f} mm per Go).")
+        if rot > self.lim.max_remote_deg:
+            reasons.append(f"Turns too much: {rot:.0f}° (max {self.lim.max_remote_deg:.0f}° per Go).")
+        if self.lim.z_min is not None and p[2] < self.lim.z_min:
+            reasons.append(f"Below the floor: z {p[2]*1000:.0f} mm < {self.lim.z_min*1000:.0f} mm.")
+        if dist < 0.5 and rot < 0.5:
+            reasons.append("Target is where the tool already is.")
+        return {"ok": not reasons, "reasons": reasons, "distance_mm": round(dist, 1), "rotation_deg": round(rot, 1),
+                "pose": p}
+
+    def move_to_target(self, who: str, pose, speed: float | None = None) -> dict:
+        """Remote tab "Go": straight move to a dragged target, after the same checks the preview shows."""
+        self._guard_motion()
+        chk = self.check_target(pose)
+        if not chk["ok"]:
+            raise Refused(chk["reasons"][0])
+        p = chk["pose"]
+        v = self._clamp_lin(speed)
+        label = f"remote go {chk['distance_mm']:.0f} mm" + (f", {chk['rotation_deg']:.0f}°" if chk["rotation_deg"] >= 1 else "")
+        self._submit(who, label, lambda: self.cell.move_l(p, speed=v))
+        return chk
+
     def gripper(self, who: str, action: str, width_mm: float | None = None, force_n: float | None = None) -> None:
         self._guard_motion(need_ready=False)
         if action == "open":
@@ -601,11 +661,45 @@ class RobotService:
         return self._quick(who, "teleop off", self.cell.jog_stop)
 
     # ------------------------------------------------------------------ tries (Log)
+    def tare_fingertip_quiet(self) -> None:
+        """Zero push/pull if fingertip data is there; silently skipped otherwise (used at try/step starts)."""
+        try:
+            if self.fingertip.available():
+                self.fingertip.tare()
+        except ValueError:
+            pass
+
+    def zero_fingertip(self, who: str) -> None:
+        """Push/pull = 0 now (part held, not pushed or pulled). Sends nothing to the robot."""
+        try:
+            self.fingertip.tare()
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "zero push/pull", "ok")
+
+    def flip_fingertip(self, who: str) -> dict:
+        """Invert push/pull (a known push read as pull). Sends nothing to the robot."""
+        res = self.fingertip.flip(f"flipped by {who}: a push showed as pull")
+        self.log(who, "flip push/pull direction", f"left {res['left']} right {res['right']}")
+        return res
+
+    def calibrate_fingertip(self, who: str) -> dict:
+        """Someone pulls the gripped cable by hand for 3 s; sends nothing to the robot."""
+        if not self.fingertip.available():
+            raise Refused("No fingertip data from the gripper.")
+        try:
+            res = self.fingertip.calibrate()
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "calibrate push/pull", json.dumps(res))
+        return res
+
     def try_start(self, who: str, label: str = "manual") -> None:
         try:
             self.tries.start(who, label)
         except ValueError as e:
             raise Refused(str(e))
+        self.tare_fingertip_quiet()
         self.log(who, f"try start ({label})", "ok")
 
     def try_step(self, who: str, step: str) -> None:
@@ -667,4 +761,5 @@ class RobotService:
                 pass
         self._running = False
         self.guard.shutdown()
+        self.fingertip.shutdown()
         self._worker.shutdown(wait=False, cancel_futures=True)

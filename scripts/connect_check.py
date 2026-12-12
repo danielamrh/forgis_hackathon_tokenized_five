@@ -59,7 +59,7 @@ def fmt(values, digits=3):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--cams", nargs="*", default=[], help="camera names from the organizers, e.g. cam1 cam3")
+    parser.add_argument("--cams", nargs="*", default=[], help="camera names from the organizers, e.g. cam1 cam2")
     parser.add_argument("--watch-wrench", type=float, default=0, metavar="SECONDS",
                         help="print wrench/effort repeatedly; press on the gripper by hand meanwhile")
     parser.add_argument("--out", default="data/connect_check", help="folder for state.json and images")

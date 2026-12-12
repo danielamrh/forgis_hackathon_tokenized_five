@@ -5,51 +5,56 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>C-06 Operator</title>
 <link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{"imports": {"three": "/static/vendor/three/three.module.min.js",
+             "three/addons/": "/static/vendor/three/addons/",
+             "three/examples/jsm/": "/static/vendor/three/addons/"}}
+</script>
 </head>
 <body>
 
-<header id="topbar">
-  <div class="status-block">
+<header id="topbar" class="cbar">
+  <div class="cb-brand"><b>C-06</b><span>Cable insertion</span></div>
+  <div class="cb-state">
     <span id="light" class="light grey" aria-hidden="true"></span>
-    <div>
-      <div id="status-text" class="status-text">Connecting…</div>
-      <div id="status-next" class="status-next">Waiting for the backend.</div>
+    <div class="cb-st">
+      <b id="status-text">Connecting…</b>
+      <span id="status-next">Waiting for the backend.</span>
+    </div>
+    <div class="cb-actions">
+      <button id="banner-recover" class="cb-btn danger hidden">Recover…</button>
+      <button id="banner-enable" class="cb-btn hidden">Enable motors</button>
+      <button id="banner-freedrive-off" class="cb-btn hidden">Freedrive off</button>
     </div>
   </div>
-  <div class="facts" id="facts">
-    <span>age <b id="f-age">–</b></span>
-    <span>mode <b id="f-mode">–</b></span>
-    <span>motors <b id="f-enabled">–</b></span>
-    <span id="f-try" class="try-badge hidden"></span>
-    <span id="f-mock" class="mock-badge hidden">MOCK</span>
-    <span id="f-monitor" class="monitor-badge hidden" title="Read-only: the UI sends no commands to the robot (except STOP)">MONITOR · read-only</span>
+  <div class="cb-tele" aria-label="Live telemetry">
+    <div class="k" title="Age of the robot data (lower is fresher)"><span>Link</span><b id="tele-age">–</b></div>
+    <div class="k" title="Robot controller mode"><span>Mode</span><b id="tele-mode">–</b></div>
+    <div class="k" title="Measured push (+) / pull (-) at the fingertips; contact estimate if the sensors are missing"><span id="tele-ft-label">Push / pull</span><b id="tele-ft">–</b></div>
   </div>
-  <div class="control-block">
-    <div id="driver-text" class="driver-text">No driver</div>
-    <button id="btn-take" class="btn">Take control</button>
-    <button id="btn-release" class="btn ghost hidden">Release</button>
+  <div class="cb-mode">
+    <span id="chip-driver" class="cb-chip"><span id="driver-text">No driver</span></span>
+    <span class="cb-chip-row">
+      <span id="chip-env" class="cb-chip">–</span>
+      <span id="chip-try" class="cb-chip try hidden"></span>
+    </span>
+  </div>
+  <div class="cb-control">
+    <button id="btn-take" class="cb-btn">Take control</button>
+    <button id="btn-release" class="cb-btn ghost hidden">Release</button>
   </div>
   <button id="btn-stop" class="stop" title="STOP (Space or Esc)">STOP<small>Space</small></button>
 </header>
 
-<div id="banner" class="banner hidden">
-  <span id="banner-text"></span>
-  <span class="banner-actions">
-    <button id="banner-recover" class="btn danger hidden">Recover…</button>
-    <button id="banner-enable" class="btn hidden">Enable motors</button>
-    <button id="banner-freedrive-off" class="btn hidden">Freedrive off</button>
-  </span>
-</div>
-
 <nav id="tabs">
   <button class="tab active" data-tab="cell">Cell</button>
+  <button class="tab" data-tab="remote">Remote 3D</button>
   <button class="tab" data-tab="teach">Teach</button>
   <button class="tab" data-tab="skills">Skills</button>
   <button class="tab" data-tab="record">Record</button>
   <button class="tab" data-tab="log">Log</button>
   <button class="tab demo-tab" data-tab="demo">▶ Demo</button>
-  <span class="now-next"><span class="muted">Now:</span> <b id="now">–</b>
-    <span class="muted next-label">Next:</span> <b id="next">–</b></span>
+
 </nav>
 
 <!-- ================================================================ CELL -->
@@ -61,18 +66,19 @@
           <button class="btn small snap" data-cam="cam1">Snapshot</button></div>
         <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
       </div>
-      <div class="cam" data-cam="cam3">
-        <div class="cam-head"><span class="cam-title">Fixed (cam3)</span>
-          <button class="btn small snap" data-cam="cam3">Snapshot</button></div>
+      <div class="cam" data-cam="cam2">
+        <div class="cam-head"><span class="cam-title">Overhead (cam2)</span>
+          <button class="btn small snap" data-cam="cam2">Snapshot</button></div>
         <div class="cam-body"><img alt="fixed camera"><div class="cam-msg">Waiting for image…</div></div>
       </div>
     </div>
     <div class="panel feel">
       <div class="feel-head">
         <h3>Force <span class="muted">last 10 s</span></h3>
-        <div class="seg plot-kind"><button data-v="contact" class="on">Contact (N)</button><button data-v="force">Raw (N)</button><button data-v="effort">Joint effort</button></div>
+        <div class="seg plot-kind"><button data-v="pushpull">Push / Pull</button><button data-v="contact" class="on">Contact (N)</button><button data-v="force">Raw (N)</button><button data-v="effort">Joint effort</button></div>
       </div>
       <div class="force-gauge"></div>
+      <div class="pp-gauge"></div>
       <canvas class="plot" data-plot="main" height="170"></canvas>
       <div class="plot-legend" data-legend="main"></div>
       <div class="row force-set">
@@ -88,7 +94,7 @@
       <canvas class="plot small" data-plot="grip" height="60"></canvas>
       <div class="feel-row">
         <div><span class="muted">Gripper width</span> <b class="g-width">–</b> <i>mm</i> · <span class="g-grip">–</span></div>
-        <div class="muted">grip force: not available (RG2-FT values not exposed by the cell)</div>
+        <div class="muted"><span class="muted">Grip force</span> <b class="grip-n">–</b> <i>N</i> <span class="grip-src"></span></div>
       </div>
     </div>
   </section>
@@ -243,7 +249,8 @@
       </div>
       <div id="try-live" class="hidden">
         <div class="try-live-line"><b id="try-elapsed">0.0</b> s · step <b id="try-step">–</b> ·
-          peak contact <b id="try-peak">0</b> N · recoveries <b id="try-rec">0</b></div>
+          peak contact <b id="try-peak">0</b> N · push <b id="try-push">–</b> N · pull <b id="try-pull">–</b> N
+          · recoveries <b id="try-rec">0</b></div>
         <div class="row step-buttons" id="try-steps"></div>
         <div class="row">
           <input type="text" id="try-note" placeholder="note (optional)" maxlength="200">
@@ -258,8 +265,9 @@
       <h3>Tries <span class="muted" id="tries-file">data/tries.csv</span></h3>
       <table class="tries">
         <thead><tr><th>Time</th><th>Label</th><th>Result</th><th>Step reached</th><th title="contact force: relative to the force at try start">Peak contact <i>N</i></th>
+          <th title="measured fingertip push (+) into the port">Push <i>N</i></th><th title="measured fingertip pull (-), e.g. extracting or a stuck cable">Pull <i>N</i></th>
           <th>Recov.</th><th>Duration <i>s</i></th><th>Note</th></tr></thead>
-        <tbody id="try-rows"><tr><td colspan="8" class="muted">No tries yet.</td></tr></tbody>
+        <tbody id="try-rows"><tr><td colspan="10" class="muted">No tries yet.</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -284,6 +292,7 @@
     <div class="panel">
       <div class="feel-head"><h3>Force <span class="muted">last 10 s</span></h3><span class="muted force-src"></span></div>
       <div class="force-gauge"></div>
+      <div class="pp-gauge"></div>
       <canvas class="plot" data-plot="main" height="150"></canvas>
     </div>
   </section>
@@ -321,9 +330,9 @@
           <button class="btn small snap" data-cam="cam1">Snapshot</button></div>
         <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
       </div>
-      <div class="cam" data-cam="cam3">
-        <div class="cam-head"><span class="cam-title">Fixed (cam3)</span>
-          <button class="btn small snap" data-cam="cam3">Snapshot</button></div>
+      <div class="cam" data-cam="cam2">
+        <div class="cam-head"><span class="cam-title">Overhead (cam2)</span>
+          <button class="btn small snap" data-cam="cam2">Snapshot</button></div>
         <div class="cam-body"><img alt="fixed camera"><div class="cam-msg">Waiting for image…</div></div>
       </div>
     </div>
@@ -375,6 +384,7 @@
       <div class="panel">
         <h3>Force <span class="muted">last 10 s</span></h3>
         <div class="force-gauge"></div>
+      <div class="pp-gauge"></div>
         <canvas class="plot" data-plot="main" height="180"></canvas>
         <ul class="events demo-events" id="demo-events"></ul>
       </div>
@@ -393,6 +403,58 @@
   </section>
 </main>
 
+<!-- ================================================================ REMOTE (3D twin) -->
+<main id="screen-remote" class="screen remote hidden">
+  <section class="rm-left">
+    <div class="rm-view" id="rm-view">
+      <div class="rm-top">
+        <div class="seg rm-views">
+          <button class="rm-view-btn on" data-v="iso">3D</button><button class="rm-view-btn" data-v="front">Front</button>
+          <button class="rm-view-btn" data-v="side">Side</button><button class="rm-view-btn" data-v="top">Top</button><button class="rm-view-btn" data-v="tool">Gripper</button>
+        </div>
+        <span class="rm-legend"><i class="lg live"></i>robot (live) <i class="lg tgt"></i>target <i class="lg push"></i>push <i class="lg pull"></i>pull</span>
+      </div>
+      <div class="rm-bottom"><span id="rm-mode-note"></span><span id="rm-status"></span>
+        <span class="muted">drag: rotate view · right-drag: pan · wheel: zoom</span></div>
+    </div>
+  </section>
+  <section class="side">
+    <div class="panel">
+      <h3>Live <span class="muted">from the robot, 10 Hz</span></h3>
+      <div class="rm-kv"><span>Tool</span><b id="rm-tcp">–</b></div>
+      <div class="rm-kv"><span>Joints</span><b id="rm-joints" class="rm-joints">–</b></div>
+    </div>
+    <div class="panel">
+      <h3>Target <span class="muted">drag it, check it, then Go</span></h3>
+      <div class="seg">
+        <span class="seg-label">Handle</span>
+        <button id="rm-move" class="on" title="W">Move (W)</button><button id="rm-rotate" title="E">Rotate (E)</button>
+      </div>
+      <div class="rm-kv"><span>Target</span><b id="rm-target">follows the tool</b></div>
+      <ul class="rm-checks" id="rm-checks"></ul>
+      <label class="speed">Speed <input type="range" id="rm-speed" min="2" max="50" step="1" value="15">
+        <b id="rm-speed-val">15</b> <i>mm/s</i></label>
+      <div class="row">
+        <button class="btn" id="rm-reset" title="R">Reset (R)</button>
+        <button class="btn big primary" id="rm-go" title="Enter">Go ▶ (Enter)</button>
+      </div>
+      <div class="reason" id="rm-reason"></div>
+      <div class="muted small-text">Max 100 mm and 30° per Go · straight line · stops on STOP (Space) and the force guard.</div>
+    </div>
+    <div class="panel">
+      <h3>Gripper</h3>
+      <div class="row"><button class="btn big" id="rm-open">Open</button><button class="btn big" id="rm-close">Close</button></div>
+    </div>
+    <div class="cams">
+      <div class="cam" data-cam="cam1">
+        <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>
+          <button class="btn small snap" data-cam="cam1">Snapshot</button></div>
+        <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
+    </div>
+  </section>
+</main>
+
 <div id="toast" class="toast hidden"><span id="toast-text"></span>
   <a href="#" id="toast-details-link" class="hidden">show details</a>
   <pre id="toast-details" class="hidden"></pre></div>
@@ -406,5 +468,6 @@
 </div>
 
 <script src="/static/app.js"></script>
+<script type="module" src="/static/remote.js"></script>
 </body>
 </html>

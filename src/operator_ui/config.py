@@ -18,6 +18,11 @@ def poses_file(mock: bool) -> Path:
     return REPO / "configs" / ("poses_mock.yaml" if mock else "poses.yaml")
 
 
+def fingertip_file(mock: bool) -> Path:
+    # pad-axis calibration for push/pull (fingertip.py); mock in its own file
+    return REPO / "configs" / ("fingertip_mock.json" if mock else "fingertip.json")
+
+
 def tries_file(mock: bool) -> Path:
     return REPO / "data" / ("tries_mock.csv" if mock else "tries.csv")
 
@@ -49,6 +54,8 @@ class Limits:
     max_jog_deg: float = 5.0
     z_min: float | None = None        # m, base frame. The cell has NO workspace box: this is our floor.
     stale_s: float = 0.5              # robot data older than this disables motion
+    max_remote_mm: float = 100.0      # Remote tab: largest move to a dragged target, one "Go"
+    max_remote_deg: float = 30.0      # Remote tab: largest orientation change, one "Go"
     # Contact force (N, above the free-air zero) that stops the arm, per step. START VALUES: tune on the robot.
     # "default" = jog and gripper, "transfer" also covers "go to pose". See force_guard.py.
     force_stop_n: dict = field(default_factory=lambda: {
@@ -77,10 +84,12 @@ class Limits:
 class Settings:
     mock: bool = False
     read_only: bool = False   # monitor mode: watch the robot, never send a command (except STOP)
+    fingertip: bool = True    # read the RG2-FT fingertip sensors from the cell's Foxglove bridge (read-only)
+    foxglove_port: int = 8765
     address: str = ""
     token: str = ""
-    cameras: list[str] = field(default_factory=lambda: ["cam1", "cam3"])
-    camera_labels: dict[str, str] = field(default_factory=lambda: {"cam1": "Wrist (cam1)", "cam3": "Fixed (cam3)"})
+    cameras: list[str] = field(default_factory=lambda: ["cam1", "cam2"])
+    camera_labels: dict[str, str] = field(default_factory=lambda: {"cam1": "Wrist (cam1)", "cam2": "Overhead (cam2)"})
     state_hz: float = 10.0
     camera_fps: float = 3.0
     limits: Limits = field(default_factory=Limits.load)
@@ -91,6 +100,7 @@ class Settings:
         s = cls(
             mock=_flag("CELL_MOCK"),
             read_only=_flag("CELL_READONLY"),
+            fingertip=os.environ.get("CELL_FINGERTIP", "1").strip().lower() not in ("0", "false", "no", "off"),
             address=os.environ.get("CELL_ADDRESS", ""),
             token=os.environ.get("CELL_TOKEN", ""),
         )

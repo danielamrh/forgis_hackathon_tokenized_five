@@ -10,7 +10,7 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
 - Commands: move_j, move_l, move_c, stop, enable, recover, freedrive, servo, servo_pose (not in the client yet), jog. No calibrate.
 - State 125 Hz, servo 100 Hz. `state()["mode"]`: "ready", "disabled", "freedrive", "protective_stop", e-stop text. Moves block; stop() works from another thread (one ZMQ socket per call, thread-safe).
 - `state()["wrench"]` is NaN. Force estimate from motor currents: `state()["extras"]["estimated_tcp_wrench_0..5"]`.
-- Cameras: cam1 = wrist (1280x720, rotated ~90°). cam3 = fixed, camera node not started (ask staff).
+- Cameras: cam1 = wrist (1280x720, rotated ~90°). cam2 = fixed overhead Basler ace USB3 (1920x1200, ~0.5 MB JPEG, slower to fetch), sees the whole board. There is no cam3 on this cell (the overview PDF's name was wrong).
 - **No workspace box** on this cell: nothing stops the tool hitting the table except our own z floor (`configs/limits.json`, `z_min`).
 - Foxglove: `ws://<cell>:8765`, layout in ForgisX/Hackathon-NvidiaxForgis-December `foxglove/cell_layout.json` (cams, 3D, robot_status, hand-eye calibration buttons). Its buttons bypass our UI's controller lock: developers only.
 - No SpaceMouse/DualShock on the Jetson yet (jog_start refused).
@@ -43,6 +43,19 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
     keep the runner. Insert = guarded 1 mm steps along approach_port_X → port_X (any direction, also tilted),
     force cap `force_stop_n.insert` (15 N), spiral search perpendicular to that axis on jams (the spiral advances only after a jam, not
     after a protective stop). STOP cancels a run and is never retried.
+  - `fingertip.py` – MEASURED push (+) / pull (-) and grip force from the RG2-FT fingertip F/T sensors. cell-api
+    does not pass them on; they are read (subscribe only) from the cell's Foxglove bridge ws://<cell>:8765, topics
+    /gripper/left_wrench + /gripper/right_wrench (CDR WrenchStamped, ~20-33 Hz). Pad axis/sign for "pull" is found by
+    "Calibrate direction" (pull the gripped cable by hand) -> configs/fingertip.json. Zeroed automatically at try
+    start, before extract and at the insert approach. Peak push/pull per try in tries.csv. `CELL_FINGERTIP=0` turns it off.
+    The arm's own `estimated_tcp_wrench` (motor currents) drifts several N at standstill: display / coarse guard only.
+  - Remote 3D tab (`static/remote.js`): live 3D twin of the 850 (three.js + urdf-loader, vendored in
+    `static/vendor/`, no internet needed) driven by the real joint angles; drag a target (move/rotate), the backend
+    checks it (`/api/remote/check`: max 100 mm and 30° per Go, z floor) and moves only on Go (`/api/remote/go`,
+    straight `move_l` through `_submit`: speed cap, force guard, STOP, read-only lock).
+  - `static/robot/uf850.urdf`: our own URDF from UFACTORY's published 850 kinematics + C-06's 229 mm TCP; FK checked
+    against the real robot: 2.5 mm / 0.2°. Meshes `static/robot/uf850/visual/` are UFACTORY's (BSD-3, LICENSE kept);
+    NOT from Forgis' proprietary files. `kinematics.py` (FK + IK) is used by the mock only.
 - `scripts/connect_check.py` – read-only connection check.
 - `tests/` – `python -m pytest tests -q` (mock only, no robot).
 - UX plan: `docs/ui/UX_PLAN.md`.

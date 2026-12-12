@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import mimetypes
 import json
 from pathlib import Path
 
@@ -15,6 +16,9 @@ from .lock import ControllerLock
 from .robot import Refused, RobotService
 
 STATIC = Path(__file__).parent / "static"
+# Windows may map .js to text/plain from the registry; browsers refuse ES modules (remote.js, three.js) with it.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("application/xml", ".urdf")
 
 
 def make_cell(settings: Settings):
@@ -185,6 +189,42 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
             return driver_action(body, lambda n: robot.zero_force(n))
         try:  # sends nothing to the robot: allowed while only watching
             return {"ok": True, "result": robot.zero_force(who(body)[1])}
+        except Refused as e:
+            return err(409, str(e))
+
+    @app.post("/api/remote/check")
+    def remote_check(body: dict = Body(...)):
+        # preview only: moves nothing, allowed for everyone (also viewers and monitor mode)
+        return {"ok": True, "result": robot.check_target(body.get("pose"))}
+
+    @app.post("/api/remote/go")
+    def remote_go(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.move_to_target(n, body.get("pose"), body.get("speed")), need_ack=True)
+
+    @app.post("/api/fingertip/zero")
+    def fingertip_zero(body: dict = Body(...)):
+        # sends nothing to the robot: allowed in monitor mode too
+        if not settings.read_only and not lock.is_driver(str(body.get("client") or "")):
+            return driver_action(body, lambda n: robot.zero_fingertip(n))
+        try:
+            return {"ok": True, "result": robot.zero_fingertip(who(body)[1])}
+        except Refused as e:
+            return err(409, str(e))
+
+    @app.post("/api/fingertip/flip")
+    def fingertip_flip(body: dict = Body(...)):
+        # sends nothing to the robot: allowed in monitor mode too
+        if not settings.read_only and not lock.is_driver(str(body.get("client") or "")):
+            return driver_action(body, lambda n: robot.flip_fingertip(n))
+        return {"ok": True, "result": robot.flip_fingertip(who(body)[1])}
+
+    @app.post("/api/fingertip/calibrate")
+    def fingertip_calibrate(body: dict = Body(...)):
+        # blocks ~3 s while someone pulls the cable by hand; sends nothing to the robot
+        if not settings.read_only and not lock.is_driver(str(body.get("client") or "")):
+            return driver_action(body, lambda n: robot.calibrate_fingertip(n))
+        try:
+            return {"ok": True, "result": robot.calibrate_fingertip(who(body)[1])}
         except Refused as e:
             return err(409, str(e))
 

@@ -22,7 +22,7 @@ STOP: big red, top-right, on every screen, **Space key** anywhere (also for view
 ## Screens
 | Screen | Content | Tasks |
 |---|---|---|
-| **Cell** (default) | status card · cam1 + cam3 · jog pad · gripper · speed slider · force plot | 1, 3, 4, 5 |
+| **Cell** (default) | status card · cam1 + cam2 · jog pad · gripper · speed slider · force plot | 1, 3, 4, 5 |
 | **Teach** | freedrive toggle · "Save pose as ▾" · pose list with Go-to / Delete | 6 |
 | **Skills** | one button per step + Full run · live state machine (step chips) · recovery list | 7 |
 | **Record** | task text · Start / Stop + outcome · teleop on/off | 8 |

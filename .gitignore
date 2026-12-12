@@ -11,3 +11,4 @@ data/snapshots/
 configs/poses_mock.yaml
 data/tries_mock.csv
 data/tries.csv
+configs/fingertip_mock.json

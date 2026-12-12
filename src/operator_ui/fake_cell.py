@@ -28,6 +28,9 @@ class FakeCell:
         self._stop = threading.Event()
         self.position = [-1.324, -0.919, -1.385, 4.937, -0.163, -0.066]
         self.tcp_pose = [0.30, -0.20, 0.25, 1.0, 0.0, 0.0, 0.0]  # tool pointing down
+        if self._model():
+            self.position = [0.0] * 6                      # all zero = tool pointing down: a good IK seed
+            self.position = self._joints_from_tcp(self.tcp_pose)
         self.mode = "disabled"
         self.moving = False
         self.width = 0.05
@@ -199,19 +202,37 @@ class FakeCell:
             self.position = self._joints_from_tcp(self.tcp_pose)
         return self._run_motion(dur, apply)
 
-    # Fake kinematics: J1..J3 follow x, y, z linearly (K rad per metre), so joints and tool stay consistent and
-    # go-to-pose can be tested. Not the 850's real kinematics.
+    # Kinematics: the real 850 model (kinematics.py, same URDF as the 3D view), so joints and tool pose belong
+    # together and the 3D twin shows the arm where the tool is. Falls back to a linear stand-in without numpy.
     K = 2.0
     _J0 = [-1.324, -0.919, -1.385, 4.937, -0.163, -0.066]
     _T0 = [0.30, -0.20, 0.25]
+    _kin = None
+
+    @classmethod
+    def _model(cls):
+        if cls._kin is None:
+            try:
+                from .kinematics import UF850
+                cls._kin = UF850()
+            except Exception:  # noqa: BLE001
+                cls._kin = False
+        return cls._kin
 
     def _joints_from_tcp(self, tcp):
+        kin = self._model()
+        if kin:
+            q, _err = kin.ik(list(tcp[:3]) + list(tcp[3:7]), self.position, tol=1e-16)
+            return [float(v) for v in q]
         j = list(self.position)
         for i in range(3):
             j[i] = self._J0[i] + self.K * (tcp[i] - self._T0[i])
         return j
 
     def _tcp_from_joints(self, joints):
+        kin = self._model()
+        if kin:
+            return [float(v) for v in kin.fk_pose(joints)]
         t = list(self.tcp_pose)
         for i in range(3):
             t[i] = self._T0[i] + (joints[i] - self._J0[i]) / self.K
@@ -281,6 +302,18 @@ class FakeCell:
     def gripper_close(self) -> str:
         self.gripper_move(0.0, 20)
         return "closed"
+
+    def fingertip_wrench(self):
+        """Mock RG2-FT pads: grip force on Fz (opposite signs, the pads face each other), axial shear on x:
+        + while pushing into a port (contact), - while a stuck cable pulls back."""
+        self._check_link()
+        with self._lock:
+            grip = 15.0 if self.grip else 0.0
+            pull = self.snag_n_per_mm * 1000 * math.dist(self.tcp_pose[:3], self.snag) if self.snag else 0.0
+            axial = (self.contact_n - pull) / 2      # per finger
+            n = lambda: random.gauss(0, 0.15)
+            return ([axial + n(), n(), -grip + n(), 0.0, 0.0, 0.0],
+                    [axial + n(), n(), grip + n(), 0.0, 0.0, 0.0])
 
     # ----- recording + teleop (mock)
     def record_start(self, task: str) -> str:

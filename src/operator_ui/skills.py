@@ -186,6 +186,7 @@ def step_grasp(ctx: SkillContext, end: str):
 
 
 def step_extract(ctx: SkillContext, end: str):
+    ctx.robot.tare_fingertip_quiet()   # gripped, not pulled yet: the measured pull starts from here
     # Straight line back to the approach pose. The start holders are TILTED: teach approach_start_X on the
     # holder's axis, then this pulls along that axis. TODO: latch handling (LC/SFP bail, SC housing).
     ctx.move_l(ctx.pose(f"approach_start_{end}")["tcp_pose"], ctx.p.approach_speed / 3)
@@ -269,6 +270,7 @@ def step_insert(ctx: SkillContext, end: str):
         ctx.event(f"spiral search: offset {math.sqrt(sum(v * v for v in off)) * 1000:.1f} mm "
                   f"perpendicular to the insertion axis")
     ctx.move_l(approach)
+    ctx.robot.tare_fingertip_quiet()   # at the approach pose, not touching: the measured push starts here
     ctx.zero_force()
     f0 = ctx.force()
     for p in insert_waypoints(approach, target, ctx.p.insert_step_mm):
