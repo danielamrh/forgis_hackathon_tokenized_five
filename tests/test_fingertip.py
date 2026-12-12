@@ -129,3 +129,21 @@ def test_fingertip_zero_needs_driver_in_control_mode(app_env):
     c.post("/api/control/take", json={"client": "A", "name": "a"})
     r = c.post("/api/fingertip/zero", json={"client": "B"})
     assert r.status_code == 403
+
+
+def test_flip_inverts_and_is_saved(tmp_path):
+    ft = ft_with(tmp_path, [0, 0, -15, 0, 0, 0], [0, 0, 15, 0, 0, 0])
+    ft.tare()
+    ft.on_sample("left", [-2.0, 0, -15, 0, 0, 0]); ft.on_sample("right", [-2.0, 0, 15, 0, 0, 0])
+    assert ft.push_pull() == pytest.approx(-4.0)            # the plug pressed down read as pull
+    ft.flip("test")
+    assert ft.push_pull() == pytest.approx(4.0)             # now a push
+    again = FingertipFT(tmp_path / "ft.json")
+    assert again.calib["left"]["sign"] == -1 and again.calib["calibrated"]
+
+
+def test_flip_in_monitor_mode_sends_nothing(app_env):
+    c, cell = app_env(read_only=True)
+    assert c.post("/api/fingertip/flip", json={"client": "A"}).status_code == 200
+    assert c.get("/api/status").json()["fingertip"]["axes"]["left"] == "-x"
+    assert [x for x in cell.calls if x != "stop"] == []

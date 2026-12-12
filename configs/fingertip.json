@@ -1,0 +1,13 @@
+{
+  "left": {
+    "axis": 0,
+    "sign": -1
+  },
+  "right": {
+    "axis": 0,
+    "sign": -1
+  },
+  "calibrated": true,
+  "when": "2026-12-12 20:38",
+  "method": "flipped by unknown: a push showed as pull"
+}

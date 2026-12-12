@@ -202,6 +202,20 @@ class FingertipFT:
         self.calib_file.write_text(json.dumps(self.calib, indent=2) + "\n")
         return result
 
+    def flip(self, reason: str = "") -> dict:
+        """Invert push/pull on both fingers (same pad axis). For when a known push shows as pull, e.g. the plug pressed
+        into the adapter reads negative. Saved like a calibration. Sends nothing to the robot."""
+        with self._lock:
+            for s in ("left", "right"):
+                self.calib[s]["sign"] = -self.calib[s]["sign"]
+            self.calib["calibrated"] = True
+            self.calib["when"] = time.strftime("%Y-%m-%d %H:%M")
+            self.calib["method"] = reason or "flipped by hand"
+            calib = json.loads(json.dumps(self.calib))
+        self.calib_file.parent.mkdir(parents=True, exist_ok=True)
+        self.calib_file.write_text(json.dumps(calib, indent=2) + "\n")
+        return calib
+
     def status(self) -> dict:
         avail = self.available()
         pp = self.push_pull() if avail else None

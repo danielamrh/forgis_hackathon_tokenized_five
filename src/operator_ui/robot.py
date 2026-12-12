@@ -627,6 +627,12 @@ class RobotService:
             raise Refused(str(e))
         self.log(who, "zero push/pull", "ok")
 
+    def flip_fingertip(self, who: str) -> dict:
+        """Invert push/pull (a known push read as pull). Sends nothing to the robot."""
+        res = self.fingertip.flip(f"flipped by {who}: a push showed as pull")
+        self.log(who, "flip push/pull direction", f"left {res['left']} right {res['right']}")
+        return res
+
     def calibrate_fingertip(self, who: str) -> dict:
         """Someone pulls the gripped cable by hand for 3 s; sends nothing to the robot."""
         if not self.fingertip.available():

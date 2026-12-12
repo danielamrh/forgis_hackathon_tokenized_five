@@ -285,7 +285,8 @@ function renderPushPull() {
       + `<div class="pp-fill pp-bg-${dir}" style="${fill}"></div><span class="pp-zero"></span></div>`
       + `<div class="pp-foot muted"><span>−${scale} N</span><span>10 s peaks: pull ${fmt(-pk.pull, 1)} N · push ${fmt(pk.push, 1)} N</span><span>+${scale} N</span></div>`
       + `<div class="row pp-actions"><button class="btn small pp-zero-btn" title="Part held, not pushed or pulled">Zero push/pull</button>`
-      + `<button class="btn small pp-cal-btn" title="Grip the cable, then pull it by hand for 3 s">Calibrate direction…</button></div>`;
+      + `<button class="btn small pp-cal-btn" title="Grip the cable, then pull it by hand for 3 s">Calibrate direction…</button>`
+      + `<button class="btn small pp-flip-btn" title="A push shows as pull (or the other way round): invert">Flip push ⇄ pull</button></div>`;
   }
   $$(".pp-gauge").forEach((el) => setHtml(el, html));
   $$(".grip-n").forEach((el) => (el.textContent = ft.available ? fmt(ft.grip_n, 1) : "–"));
@@ -736,6 +737,11 @@ segment(".plot-kind", (v) => { plotKind = v; drawPlots(); });
 document.addEventListener("click", async (e) => {
   if (e.target.closest(".pp-zero-btn")) {
     if (await api("/api/fingertip/zero")) toast("Push/pull zeroed");
+  } else if (e.target.closest(".pp-flip-btn")) {
+    const yes = await modal("Flip push ⇄ pull?",
+      "<p>Use this when a known <b>push</b> (plug pressed into the adapter) shows as <b>pull</b>, or the other way round.</p><p class=\"muted\">Saved for next time. Sends nothing to the robot.</p>",
+      [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Flip", value: true, cls: "primary" }]);
+    if (yes && (await api("/api/fingertip/flip"))) toast("Push/pull direction flipped");
   } else if (e.target.closest(".pp-cal-btn")) {
     const go = await modal("Calibrate push / pull direction",
       `<ol><li>The gripper holds the cable or plug (closed on it).</li>
