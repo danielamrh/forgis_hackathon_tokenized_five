@@ -612,7 +612,19 @@ function camLoop() {
 }
 
 // ------------------------------------------------------------------ tabs
+// Tool position, Jog and Gripper exist once and move to the tab that is shown (Cell or Remote 3D),
+// so both tabs use the same buttons, checks and keys.
+const SHARED_PANELS = ["pos-panel", "jog-panel", "grip-panel"];
+function placeSharedPanels(name) {
+  const els = SHARED_PANELS.map((id) => $(id));
+  if (name === "remote") els.forEach((el) => $("rm-manual").appendChild(el));
+  else if (name === "cell") {
+    const anchor = document.querySelector("#screen-cell .log-panel");
+    els.forEach((el) => anchor.parentNode.insertBefore(el, anchor));
+  }
+}
 function showTab(name) {
+  placeSharedPanels(name);
   document.body.classList.toggle("demo-mode", name === "demo");
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
   $$("main.screen").forEach((m) => m.classList.toggle("hidden", m.id !== `screen-${name}`));
@@ -919,7 +931,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (typing || !$("modal").classList.contains("hidden")) return;
-  if ($("screen-cell").classList.contains("hidden")) return; // jog keys only on the Cell screen
+  const onRemote = !$("screen-remote").classList.contains("hidden");
+  if ($("screen-cell").classList.contains("hidden") && !onRemote) return; // jog keys on Cell and Remote 3D
+  if (onRemote && ["q", "e"].includes(e.key.toLowerCase())) return;      // Remote: W/E switch the 3D handle
   if (["1", "2", "3"].includes(e.key)) {
     const b = $$("#step-lin button")[+e.key - 1];
     if (b) b.click();

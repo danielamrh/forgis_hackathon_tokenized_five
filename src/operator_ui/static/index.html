@@ -100,7 +100,7 @@
   </section>
 
   <section class="side">
-    <div class="panel">
+    <div class="panel" id="pos-panel">
       <h3>Tool position <span class="muted">base frame</span></h3>
       <div class="readout">
         <div><span>X</span><b id="r-x">–</b><i>mm</i></div>
@@ -441,10 +441,7 @@
       <div class="reason" id="rm-reason"></div>
       <div class="muted small-text">Max 100 mm and 30° per Go · straight line · stops on STOP (Space) and the force guard.</div>
     </div>
-    <div class="panel">
-      <h3>Gripper</h3>
-      <div class="row"><button class="btn big" id="rm-open">Open</button><button class="btn big" id="rm-close">Close</button></div>
-    </div>
+    <div id="rm-manual"></div>   <!-- Tool position, Jog and Gripper move here from the Cell tab (one copy, see showTab) -->
     <div class="cams">
       <div class="cam" data-cam="cam1">
         <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>

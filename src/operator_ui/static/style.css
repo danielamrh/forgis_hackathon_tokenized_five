@@ -373,3 +373,6 @@ body.demo-mode .cb-state { visibility: hidden; }
 .rm-checks li.bad::before { content: "✗"; position: absolute; left: 4px; color: var(--red); font-weight: 700; }
 .rm-checks li.bad { color: #8a1c1a; }
 #rm-go:disabled { opacity: .45; }
+
+#rm-manual { display: grid; gap: 14px; }
+#rm-manual:empty { display: none; }

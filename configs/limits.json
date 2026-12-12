@@ -5,5 +5,16 @@
   "max_jog_mm": 10.0,
   "max_jog_deg": 5.0,
   "z_min": null,
-  "stale_s": 0.5
+  "stale_s": 0.5,
+  "max_remote_mm": 100.0,
+  "max_remote_deg": 30.0,
+  "force_stop_n": {
+    "default": 30.0,
+    "grasp": 30.0,
+    "extract": 40.0,
+    "transfer": 40.0,
+    "align": 30.0,
+    "insert": 15.0,
+    "verify": 40.0
+  }
 }

@@ -226,8 +226,6 @@ $("rm-reset").onclick = resetTarget;
 $("rm-move").onclick = () => setMode("translate");
 $("rm-rotate").onclick = () => setMode("rotate");
 $("rm-speed").oninput = () => { $("rm-speed-val").textContent = $("rm-speed").value; renderChecks(); };
-$("rm-open").onclick = () => C.api("/api/gripper", { action: "open" });
-$("rm-close").onclick = () => C.api("/api/gripper", { action: "close" });
 function setMode(m) {
   gizmo.setMode(m);
   gizmo.setSpace(m === "rotate" ? "local" : "world");
