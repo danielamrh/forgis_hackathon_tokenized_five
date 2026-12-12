@@ -1,0 +1,4 @@
+# recordings and datasets stay out of git (the repo is public)
+*
+!.gitignore
+!.gitkeep

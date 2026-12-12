@@ -1,0 +1,9 @@
+# for scripts/convert_episodes.py and scripts/run_policy.py (GR00T has its own environment)
+numpy
+opencv-python
+mcap
+mcap-ros2-support
+pyarrow
+pyzmq
+msgpack
+msgpack-numpy
