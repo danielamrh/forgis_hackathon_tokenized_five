@@ -97,6 +97,9 @@ function render() {
   renderCell();
   renderTeach();
   renderLog();
+  renderSkills();
+  renderRecord();
+  renderDemo();
   drawPlots();
   if (S.last_error && S.last_error.time !== render.lastErrT) {
     render.lastErrT = S.last_error.time;
@@ -218,7 +221,7 @@ function renderLog() {
   $("c-tries").textContent = c.tries ?? 0;
   $("c-succ").textContent = c.successes ?? 0;
   $("c-rate").textContent = c.success_rate == null ? "–" : `${c.success_rate}%`;
-  $("c-rec").textContent = c.recoveries ?? 0;
+  $("c-rec").textContent = (c.recoveries ?? 0) + (c.retries ?? 0);
   $("c-cycle").textContent = c.mean_cycle_s == null ? "–" : fmt(c.mean_cycle_s);
   $("tries-file").textContent = S.mock ? "data/tries_mock.csv (mock)" : "data/tries.csv";
 
@@ -243,6 +246,89 @@ function renderLog() {
       <td>${esc(r.peak_force_n)}</td><td>${esc(r.recoveries)}</td><td>${esc(r.duration_s)}</td><td>${esc(r.note)}</td></tr>`).join("")
     || `<tr><td colspan="8" class="muted">No tries yet.</td></tr>`;
   setHtml($("try-rows"), rows);
+}
+
+// ------------------------------------------------------------------ skills, record, demo
+const STEP_LABEL = { locate: "Locating", grasp: "Grasping", extract: "Pulling out", transfer: "Moving to port",
+                     align: "Aligning", insert: "Inserting", verify: "Verifying" };
+let skEnd = "A";
+
+function chipsHtml(plan) {
+  if (!plan || !plan.length) return "";
+  const ends = [...new Set(plan.map((p) => p.end))];
+  return ends.map((e) => `<div class="chip-row"><span class="chip-end">End ${e}</span>` + plan.filter((p) => p.end === e)
+    .map((p) => `<span class="chip ${p.state}">${p.step}${p.attempt > 1 ? ` <b>×${p.attempt}</b>` : ""}</span>`).join("") + "</div>").join("");
+}
+function eventsHtml(evts, empty = "No run yet.") {
+  return (evts || []).slice().reverse().map((e) => `<li class="ev-${e.kind}">${e.t} · ${esc(e.text)}</li>`).join("")
+    || (empty ? `<li class="muted">${empty}</li>` : "");
+}
+function currentText(sk) {
+  if (sk.running && sk.current) {
+    const c = sk.current;
+    return { big: `${STEP_LABEL[c.step] || c.step} · End ${c.end}`, sub: c.attempt > 1 ? `attempt ${c.attempt}` : `${sk.name} · ${fmt(sk.elapsed_s, 0)} s` };
+  }
+  if (sk.result === "success") return { big: "✓ Success", sub: sk.name };
+  if (sk.result === "failed") { const last = (sk.events || []).slice(-1)[0]; return { big: "✗ Failed", sub: last ? last.text : "" }; }
+  if (sk.result === "stopped") return { big: "■ Stopped", sub: "STOP pressed: run aborted" };
+  return { big: "Ready", sub: "Press Start to run the full task." };
+}
+
+function renderSkills() {
+  const sk = S.skill || {};
+  const steps = ["locate", "grasp", "extract", "transfer", "align", "insert", "verify"];
+  const btns = steps.map((st, i) => `<button class="btn sk-step" data-step="${st}">${i + 1}. ${st}</button>`).join("");
+  setHtml($("sk-steps"), btns);
+  const reason = motionBlock();
+  setDisabled([...$$(".sk-step"), $("sk-end-all"), $("sk-full")], reason);
+  $("sk-reason").textContent = reason || "";
+  const pr = sk.params || {};
+  $("sk-params").textContent = `Insert: force limit ${fmt(pr.insert_force_n, 0)} N · ${fmt(pr.insert_speed_mm_s)} mm/s · up to ${pr.max_insert_attempts ?? "–"} attempts (spiral search)`;
+  $("sk-name").textContent = sk.name || "";
+  const ct = currentText(sk);
+  $("sk-current").textContent = ct.big + (ct.sub ? `  ·  ${ct.sub}` : "");
+  setHtml($("sk-chips"), chipsHtml(sk.plan));
+  setHtml($("sk-events"), eventsHtml(sk.events));
+}
+
+function renderRecord() {
+  const R = S.record || {}, J = S.jog || {};
+  const drv = driverBlock();
+  const why = J.why && !/^not started/i.test(J.why) ? ` · ${J.why}` : "";
+  $("jog-status").textContent = J.on ? `ON · ${J.device || "device"} · the UI's own motion controls are paused`
+    : `off${J.device ? ` · device: ${J.device}` : " · no SpaceMouse/gamepad found on the cell"}${why}`;
+  setDisabled([$("jog-on")], J.on ? "Teleop is already on." : motionBlock());
+  setDisabled([$("jog-off")], J.on ? null : "Teleop is off.");
+  $("jog-reason2").textContent = J.on ? "" : (motionBlock() || "");
+  $("rec-idle").classList.toggle("hidden", !!R.recording);
+  $("rec-live").classList.toggle("hidden", !R.recording);
+  $("rec-secs").textContent = fmt(R.seconds, 0);
+  $("rec-taskline").textContent = R.recording ? `“${R.task}” · ${R.episode}` : "";
+  const notAvail = R.available === false ? "Recording status not available from the cell." : null;
+  setDisabled([$("rec-start"), $("rec-ok"), $("rec-fail"), $("rec-discard")], drv || (!S.connected ? "No connection to the cell." : null));
+  $("rec-reason").textContent = drv || notAvail || "";
+  const L = R.last;
+  $("rec-last").textContent = L ? `Last episode: ${L.episode || "?"} · ${fmt(L.seconds, 0)} s · ${L.kept === false ? "discarded" : (L.outcome || "kept")}`
+    + (R.upload_queue ? ` · uploads queued: ${R.upload_queue}` : "") : (R.free_gb ? `${fmt(R.free_gb, 0)} GB free on the cell` : "");
+}
+
+function renderDemo() {
+  const sk = S.skill || {};
+  const ct = currentText(sk);
+  $("demo-step").textContent = ct.big;
+  $("demo-step").className = "demo-step " + (sk.running ? "run" : sk.result || "");
+  $("demo-sub").textContent = ct.sub;
+  setHtml($("demo-chips"), chipsHtml(sk.plan));
+  setHtml($("demo-events"), eventsHtml((sk.events || []).filter((e) => e.kind !== "info").slice(-4), ""));
+  const c = S.counters || {};
+  $$(".d-tries").forEach((e) => (e.textContent = c.tries ?? 0));
+  $$(".d-succ").forEach((e) => (e.textContent = c.successes ?? 0));
+  $$(".d-rec").forEach((e) => (e.textContent = (c.recoveries ?? 0) + (c.retries ?? 0)));
+  $$(".d-cycle").forEach((e) => (e.textContent = c.mean_cycle_s == null ? "–" : fmt(c.mean_cycle_s)));
+  const reason = motionBlock();
+  setDisabled([$("demo-start")], reason);
+  $("demo-start").textContent = sk.running ? "Running…" : "▶ Start";
+  $("demo-reason").textContent = sk.running ? "" : (reason || "");
 }
 
 // ------------------------------------------------------------------ plots (canvas, no library)
@@ -325,6 +411,7 @@ function camLoop() {
 
 // ------------------------------------------------------------------ tabs
 function showTab(name) {
+  document.body.classList.toggle("demo-mode", name === "demo");
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
   $$("main.screen").forEach((m) => m.classList.toggle("hidden", m.id !== `screen-${name}`));
   localStorage.setItem("c06_tab", name);
@@ -540,6 +627,37 @@ $("pose-rows").addEventListener("click", async (e) => {
     if (yes) await api("/api/poses/goto", { name });
   }
 });
+
+// ------------------------------------------------------------------ actions: skills, record, demo
+segment("#sk-end", (v) => (skEnd = v));
+async function runSkill(kind, step) {
+  const what = kind === "full" ? "the FULL RUN (end A, then end B)" : kind === "end" ? `all steps for end ${skEnd}` : `step “${step}” for end ${skEnd}`;
+  const yes = await modal("Start the robot?",
+    `<p>Runs ${what} on the taught poses. The arm moves on its own until done or STOP.</p><p><b>Path clear, person at the e-stop?</b></p>`,
+    [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Start", value: true, cls: "primary" }]);
+  if (yes) await api("/api/skills/run", { kind, end: skEnd, step });
+}
+$("sk-steps").addEventListener("click", (e) => { const b = e.target.closest(".sk-step"); if (b && !b.disabled) runSkill("step", b.dataset.step); });
+$("sk-end-all").onclick = () => runSkill("end");
+$("sk-full").onclick = () => runSkill("full");
+$("demo-start").onclick = () => runSkill("full");
+$("demo-exit").onclick = (e) => { e.preventDefault(); showTab("cell"); };
+
+$("jog-on").onclick = async () => {
+  const yes = await modal("Teleop ON?", "<p>The SpaceMouse / gamepad at the cell will move the arm. The UI's own motion buttons pause until teleop is off. STOP still works.</p>",
+    [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Teleop ON", value: true, cls: "primary" }]);
+  if (yes && (await api("/api/jog/start", { gripper_force: +$("jog-force").value }))) toast("Teleop ON");
+};
+$("jog-off").onclick = async () => { if (await api("/api/jog/stop")) toast("Teleop OFF"); };
+$("rec-start").onclick = async () => { if (await api("/api/record/start", { task: $("rec-task").value })) toast("Recording started"); };
+$("rec-ok").onclick = async () => { if (await api("/api/record/stop", { outcome: "success" })) toast("Episode kept: success"); };
+$("rec-fail").onclick = async () => { if (await api("/api/record/stop", { outcome: "failure" })) toast("Episode kept: failure"); };
+$("rec-discard").onclick = async () => {
+  const yes = await modal("Discard this recording?", "<p>The episode is deleted and not uploaded.</p>",
+    [{ label: "Keep recording", value: false, cls: "ghost" }, { label: "Discard", value: true, cls: "danger" }]);
+  if (yes && (await api("/api/record/stop", { outcome: "discard" }))) toast("Recording discarded");
+};
+$("mock-seed").onclick = async () => { const r = await api("/api/mock/seed"); if (r) toast(`Seeded ${r.result.length} poses + 2 ports`); };
 
 // ------------------------------------------------------------------ actions: log
 $("try-start").onclick = () => api("/api/tries/start", { label: $("try-label").value.trim() || "manual" });

@@ -71,6 +71,15 @@ class TryLog:
             if mag > c["peak"]:
                 c["peak"] = mag
 
+    def note_peak(self, contact_n: float) -> None:
+        """A contact force measured directly by a skill (already relative): kept if larger.
+
+        The 10 Hz state poll can miss short peaks; the insert step reports what it measured.
+        """
+        with self._lock:
+            if self.current and contact_n > self.current["peak"]:
+                self.current["peak"] = contact_n
+
     def end(self, success: bool, note: str = "") -> dict:
         with self._lock:
             if not self.current:

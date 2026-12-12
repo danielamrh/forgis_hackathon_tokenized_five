@@ -24,6 +24,8 @@ from cell_api import CellError
 from .config import LOG_DIR, SNAP_DIR, Settings, poses_file, tries_file
 from .geometry import jog_pose, quat_to_rpy_deg
 from .poses import PoseStore
+from .skills import STEPS as SKILL_STEPS
+from .skills import SkillRunner
 from .tries import STEPS, TryLog
 
 
@@ -71,6 +73,14 @@ def plain_error(exc: Exception) -> str:
     msg = str(exc)
     low = msg.lower()
     name = type(exc).__name__
+    if low.startswith("skill failed:"):
+        return "Skill failed: " + msg.split(":", 1)[1].strip()
+    if "already recording" in low:
+        return "Already recording: stop the current recording first."
+    if "not recording" in low:
+        return "Not recording."
+    if "dualshock" in low or "spacemouse" in low:
+        return "No SpaceMouse or gamepad plugged into the cell (ask staff)."
     if name in ("Unreachable", "NoAnswer") or "not reachable" in low or "no answer" in low:
         return "No answer from the cell → check Wi-Fi, then try again."
     if "stopped" in low:
@@ -113,6 +123,10 @@ class RobotService:
         self._running = True
         self.poses = PoseStore(poses_file(settings.mock))
         self.tries = TryLog(tries_file(settings.mock))
+        self._busy_label_override: str | None = None   # the skill runner shows its current step here
+        self.skills = SkillRunner(self)
+        self._rec: dict = {}
+        self._jog: dict = {}
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self._log_path = LOG_DIR / f"actions_{datetime.now():%Y%m%d}.csv"
         threading.Thread(target=self._poll_state, name="state", daemon=True).start()
@@ -130,6 +144,8 @@ class RobotService:
                 st = self.cell.state()
                 if n % 2 == 0:
                     self._gripper = self.cell.gripper_state()
+                if n % 10 == 0:
+                    self._poll_slow()
                 self._state = st
                 self._last_rx = time.time()
                 self.tries.track_force(self.force_vector(st))
@@ -145,6 +161,14 @@ class RobotService:
                 time.sleep(1.0)
             n += 1
             time.sleep(max(0.0, period - (time.time() - t0)))
+
+    def _poll_slow(self):
+        """Recording + teleop status, about once a second. Missing commands are not an error."""
+        for attr, fn in (("_rec", "record_status"), ("_jog", "jog_status")):
+            try:
+                setattr(self, attr, getattr(self.cell, fn)())
+            except Exception:  # noqa: BLE001
+                pass
 
     def _poll_cameras(self):
         period = 1.0 / self.s.camera_fps
@@ -167,7 +191,11 @@ class RobotService:
     # ------------------------------------------------------------------ status
     @property
     def busy(self) -> str | None:
-        return self._busy
+        return (self._busy_label_override or self._busy) if self._busy else None
+
+    @property
+    def jog_on(self) -> bool:
+        return bool(self._jog.get("on"))
 
     @staticmethod
     def force_vector(st: dict) -> list[float | None]:
@@ -199,7 +227,10 @@ class RobotService:
         st = self._state
         mode = st.get("mode")
         stale = self.is_stale()
-        cls = classify(self._connected, stale, mode, self._busy)
+        cls = classify(self._connected, stale, mode, self.busy)
+        if self.jog_on and not self.busy and cls["code"] == "ready":
+            cls = {"level": "blue", "code": "teleop", "text": "Teleop: driving with the SpaceMouse",
+                   "next": "Stop teleop to use the UI controls."}
         pose = st.get("tcp_pose") or []
         wrench = st.get("wrench") or []
         force = self.force_vector(st) if st else [None, None, None]
@@ -214,7 +245,7 @@ class RobotService:
             "mode": mode,
             "moving": bool(st.get("moving")),
             "enabled": mode not in (None, "disabled") and cls["code"] not in ("estop", "protective_stop"),
-            "busy": self._busy,
+            "busy": self.busy,
             "status": cls,
             "tcp_mm": [round(v * 1000, 1) for v in pose[:3]] if len(pose) >= 3 else None,
             "rpy_deg": [round(v, 1) for v in quat_to_rpy_deg(pose[3:7])] if len(pose) >= 7 else None,
@@ -229,6 +260,10 @@ class RobotService:
             "counters": self.tries.counters(),
             "tries_recent": self.tries.recent(12),
             "steps": STEPS,
+            "skill": self.skills.status(),
+            "record": self._record_summary(),
+            "jog": {"on": self.jog_on, "device": self._jog.get("device"), "why": self._jog.get("why"),
+                    "warnings": self._jog.get("warnings") or []},
             "gripper": {
                 "width_mm": round(g["width"] * 1000, 1) if isinstance(g.get("width"), (int, float)) else None,
                 "grip_detected": g.get("grip_detected"),
@@ -249,6 +284,13 @@ class RobotService:
             "last_result": self.last_result,
             "actions": list(self.actions)[-12:],
         }
+
+    def _record_summary(self) -> dict:
+        r = (self._rec or {}).get("recorder") or {}
+        u = (self._rec or {}).get("uploads") or {}
+        return {"available": bool(self._rec), "recording": bool(r.get("recording")), "episode": r.get("episode"),
+                "task": r.get("task"), "seconds": r.get("seconds"), "last": r.get("last"),
+                "free_gb": r.get("free_gb"), "upload_queue": u.get("queue"), "upload_error": u.get("error")}
 
     def camera_jpg(self, cam: str) -> bytes | None:
         c = self._cams.get(cam)
@@ -272,7 +314,9 @@ class RobotService:
         if self.is_stale():
             raise Refused("Robot data is stale: motion blocked.")
         if self._busy:
-            raise Refused(f"Robot is busy: {self._busy}.")
+            raise Refused(f"Robot is busy: {self.busy}.")
+        if self.jog_on:
+            raise Refused("Teleop is on: stop teleop first.")
         code = classify(True, False, self._state.get("mode"), None)["code"]
         if code in ("estop", "protective_stop"):
             raise Refused("Stopped: press Recover first.")
@@ -319,7 +363,15 @@ class RobotService:
 
     # ------------------------------------------------------------------ actions
     def stop(self, who: str) -> str:
-        """Never refused, never queued."""
+        """Never refused, never queued. Stops the arm, a running skill and teleop."""
+        if self.skills.running:
+            self.skills.cancel.set()
+        if self.jog_on:
+            try:
+                self.cell.jog_stop()
+                self._jog["on"] = False
+            except Exception:  # noqa: BLE001
+                pass
         try:
             res = self.cell.stop()
             self.log(who, "STOP", "sent", str(res))
@@ -428,6 +480,52 @@ class RobotService:
         self._check_z(p["tcp_pose"])
         v = max(0.01, min(float(speed or self.lim.max_joint_speed), self.lim.max_joint_speed))
         self._submit(who, f"go to {name}", lambda: self.cell.move_j(joints, speed=v))
+
+    # ------------------------------------------------------------------ skills
+    def run_skill(self, who: str, kind: str, end: str | None = None, step: str | None = None) -> None:
+        if kind not in ("full", "end", "step"):
+            raise Refused(f"Unknown run type {kind}.")
+        if kind != "full" and end not in ("A", "B"):
+            raise Refused("Choose cable end A or B.")
+        if kind == "step" and step not in SKILL_STEPS:
+            raise Refused(f"Unknown step {step}.")
+        self._guard_motion()
+        label = {"full": "full run", "end": f"end {end}: all steps"}.get(kind, f"skill {step} {end}")
+        self._submit(who, label, lambda: self.skills.run(who, kind, end, step))
+
+    # ------------------------------------------------------------------ recording + teleop
+    def _quick(self, who: str, label: str, fn):
+        if not self._connected:
+            raise Refused("No connection to the cell.")
+        try:
+            res = fn()
+        except CellError as e:
+            self.log(who, label, "error", f"{type(e).__name__}: {e}")
+            raise Refused(plain_error(e))
+        self.log(who, label, "ok", str(res)[:200])
+        self._poll_slow()
+        return res
+
+    def record_start(self, who: str, task: str) -> str:
+        task = (task or "").strip()
+        if not task:
+            raise Refused("Describe the task first (e.g. insert SC end B into port B).")
+        return self._quick(who, f"record start: {task[:40]}", lambda: self.cell.record_start(task[:1000]))
+
+    def record_stop(self, who: str, outcome: str) -> str:
+        if outcome == "discard":
+            return self._quick(who, "record discard", lambda: self.cell.record_stop(keep=False))
+        score = 1.0 if outcome == "success" else 0.0
+        return self._quick(who, f"record stop ({outcome})",
+                           lambda: self.cell.record_stop(keep=True, outcome=outcome, score=score))
+
+    def jog_start(self, who: str, gripper_force: float | None = None) -> str:
+        self._guard_motion()
+        f = None if gripper_force is None else max(3.0, min(40.0, float(gripper_force)))
+        return self._quick(who, "teleop on", lambda: self.cell.jog_start(gripper_force=f))
+
+    def jog_stop(self, who: str) -> str:
+        return self._quick(who, "teleop off", self.cell.jog_stop)
 
     # ------------------------------------------------------------------ tries (Log)
     def try_start(self, who: str, label: str = "manual") -> None:

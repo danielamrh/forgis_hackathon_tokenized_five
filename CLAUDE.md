@@ -25,11 +25,16 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
   - `lock.py` – controller lock (driver vs viewers, e-stop confirmation per session).
   - `poses.py` – taught poses → `configs/poses.yaml` (mock: `configs/poses_mock.yaml`, never used on the real arm).
   - `tries.py` – try log → `data/tries.csv` (mock: `tries_mock.csv`) + counters. Peak force is tared at try start (the force estimate has a ~5 N resting offset).
+  - `skills.py` – skill runner: steps locate→grasp→extract→transfer→align→insert→verify per end (A, B), retries,
+    recovery, live state for the UI. Step functions are BASELINES on taught poses; replace them (vision, tug test),
+    keep the runner. Insert = guarded 1 mm descent, force cap 15 N, spiral search on jams (the spiral advances only
+    after a jam, not after a protective stop). STOP cancels a run and is never retried.
 - `scripts/connect_check.py` – read-only connection check.
 - `tests/` – `python -m pytest tests -q` (mock only, no robot).
 - UX plan: `docs/ui/UX_PLAN.md`.
 
 ## Commands
-- UI (mock): `python -m src.operator_ui --mock` → http://localhost:8000
+- UI (mock): `python -m src.operator_ui --mock` → http://localhost:8000 (mock panel: "Seed demo poses + ports";
+  `CELL_MOCK_TIME_SCALE=0.3` makes mock motions faster)
 - UI (real robot): `python -m src.operator_ui`
 - Tests: `python -m pytest tests -q`

@@ -1,0 +1,358 @@
+"""Skill runner: runs the task steps as a state machine with retries and recovery, live in the UI.
+
+Steps per cable end (A = LC end -> Port A, B = SC end -> Port B):
+    locate -> grasp -> extract -> transfer -> align -> insert -> verify
+Full run = all steps for end A, then for end B (End A first anchors the cable, see the approach PDF).
+
+These are BASELINE implementations built on taught poses (Teach tab). Vision (locate/align) and the force
+tug check (verify) are marked as TODO hooks: the team replaces the step functions, the runner, recovery,
+logging and UI stay the same.
+
+Every motion goes through SkillContext, which applies the same safety as the jog buttons:
+speed clamp, z floor, cancel on STOP between and during moves.
+
+Recovery policy (per step):
+- StepFailed(recoverable)  -> back off up, retry (insert: next spiral offset), until max attempts
+- protective stop          -> recover(), back off, retry (counted as a recovery)
+- STOP by the operator     -> abort at once, never retried
+- anything else            -> abort, robot stopped, plain-language error
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from dataclasses import dataclass
+
+from cell_api import CellError
+
+STEPS = ["locate", "grasp", "extract", "transfer", "align", "insert", "verify"]
+
+
+@dataclass
+class SkillParams:
+    approach_speed: float = 0.03       # m/s, Cartesian moves near the board
+    insert_speed: float = 0.005        # m/s, guarded descent
+    insert_step_mm: float = 1.0        # descent increment between force checks
+    insert_force_n: float = 15.0       # abort the descent above this contact force (SC ~15 N, PDF [est.])
+    spiral_step_mm: float = 0.5        # xy offset grows by this per insert retry
+    backoff_mm: float = 10.0           # retreat up before a retry
+    grip_width_mm: float = 5.0         # close to this width on the connector
+    grip_force_n: float = 20.0
+    max_attempts: dict = None          # per step
+    max_recoveries: int = 3            # protective stops per run before giving up
+
+    def __post_init__(self):
+        if self.max_attempts is None:
+            self.max_attempts = {"insert": 6, "grasp": 2}
+
+
+class Cancelled(Exception):
+    """The operator pressed STOP."""
+
+
+class StepFailed(Exception):
+    def __init__(self, reason: str, recoverable: bool = True):
+        super().__init__(reason)
+        self.reason = reason
+        self.recoverable = recoverable
+
+
+def spiral_offset(attempt: int, step_mm: float) -> tuple[float, float]:
+    """xy offset (m) for insert attempt 1, 2, 3...: centre, then a square spiral outwards."""
+    pattern = [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1), (2, 0), (0, 2)]
+    i, j = pattern[(attempt - 1) % len(pattern)]
+    return i * step_mm / 1000.0, j * step_mm / 1000.0
+
+
+class SkillContext:
+    """What a step may do. All motion is clamped and cancellable."""
+
+    def __init__(self, robot, runner):
+        self.robot = robot
+        self.cell = robot.cell
+        self.runner = runner
+        self.p: SkillParams = runner.params
+        self.attempt = 1   # how many times this step started (any reason)
+        self.spiral = 1    # insert search position: advances ONLY after a jam, not after a protective stop
+
+    # ----- guards
+    def check(self):
+        if self.runner.cancel.is_set():
+            raise Cancelled()
+
+    def _clamp(self, speed):
+        lim = self.robot.lim.max_lin_speed
+        return max(0.001, min(float(speed or self.p.approach_speed), lim))
+
+    def _z_ok(self, pose):
+        z_min = self.robot.lim.z_min
+        if z_min is not None and pose[2] < z_min:
+            raise StepFailed(f"target z {pose[2]*1000:.1f} mm is below the floor ({z_min*1000:.1f} mm)", False)
+
+    # ----- reading
+    def tcp(self) -> list[float]:
+        st = self.cell.state()  # fresh, not the 10 Hz cache: needed right after a move
+        return list(st["tcp_pose"])
+
+    def force(self) -> list[float] | None:
+        return self.robot.force_vector(self.cell.state())
+
+    def pose(self, name: str) -> dict:
+        p = self.robot.poses.get(name)
+        if not p:
+            raise StepFailed(f"pose {name} not taught (Teach tab)", recoverable=False)
+        return p
+
+    # ----- motion
+    def move_l(self, pose, speed=None):
+        self.check()
+        self._z_ok(pose)
+        self.cell.move_l(list(pose), speed=self._clamp(speed))
+        self.check()
+
+    def go(self, name: str):
+        """Joint move to a taught pose (slow)."""
+        self.check()
+        p = self.pose(name)
+        self._z_ok(p["tcp_pose"])
+        self.cell.move_j(p["joints"], speed=min(self.robot.lim.max_joint_speed, 0.1))
+        self.check()
+
+    def rel_z(self, dz_m: float, speed=None):
+        t = self.tcp()
+        t[2] += dz_m
+        self.move_l(t, speed)
+
+    def gripper_open(self):
+        self.check()
+        self.cell.gripper_open()
+
+    def gripper_grip(self) -> dict:
+        self.check()
+        return self.cell.gripper_move(self.p.grip_width_mm / 1000.0, self.p.grip_force_n)
+
+    def event(self, text: str, kind: str = "info"):
+        self.runner.event(text, kind)
+
+
+# ====================================================================== baseline steps
+def step_locate(ctx: SkillContext, end: str):
+    names = [f"approach_start_{end}", f"start_{end}", f"approach_port_{end}", f"port_{end}"]
+    missing = [n for n in names if not ctx.robot.poses.get(n)]
+    if missing:
+        raise StepFailed("teach these poses first: " + ", ".join(missing), recoverable=False)
+    ctx.event("using taught poses (vision not connected yet)")  # TODO: ArUco + rail constraint (PDF step 1)
+
+
+def step_grasp(ctx: SkillContext, end: str):
+    ctx.go(f"approach_start_{end}")
+    ctx.gripper_open()
+    ctx.move_l(ctx.pose(f"start_{end}")["tcp_pose"], ctx.p.approach_speed / 2)
+    res = ctx.gripper_grip()
+    if not res.get("holding", True):
+        raise StepFailed("nothing gripped")
+
+
+def step_extract(ctx: SkillContext, end: str):
+    # straight up to the approach pose (holder axis assumed vertical; TODO: tilted holder axis, latch-aware pull)
+    ctx.move_l(ctx.pose(f"approach_start_{end}")["tcp_pose"], ctx.p.approach_speed / 3)
+
+
+def step_transfer(ctx: SkillContext, end: str):
+    ctx.go(f"approach_port_{end}")  # TODO: arc path (move_c) that keeps the cable clear
+
+
+def step_align(ctx: SkillContext, end: str):
+    ctx.move_l(ctx.pose(f"approach_port_{end}")["tcp_pose"])
+    ctx.event("visual servoing not connected yet: taught pose used")  # TODO: wrist-cam servoing (PDF step 5)
+
+
+def step_insert(ctx: SkillContext, end: str):
+    """Guarded descent from the approach pose to the port pose, 1 mm at a time, force-capped.
+
+    Retry k shifts both poses in xy along a square spiral (spiral search, PDF step 6).
+    """
+    approach = list(ctx.pose(f"approach_port_{end}")["tcp_pose"])
+    target = list(ctx.pose(f"port_{end}")["tcp_pose"])
+    dx, dy = spiral_offset(ctx.spiral, ctx.p.spiral_step_mm)
+    for p in (approach, target):
+        p[0] += dx
+        p[1] += dy
+    if ctx.spiral > 1:
+        ctx.event(f"spiral search: offset {dx*1000:+.1f} / {dy*1000:+.1f} mm")
+    ctx.move_l(approach)
+    f0 = ctx.force()
+    depth = approach[2] - target[2]
+    steps = max(1, int(math.ceil(depth * 1000 / ctx.p.insert_step_mm)))
+    for k in range(1, steps + 1):
+        p = list(target)
+        p[2] = approach[2] - depth * k / steps
+        ctx.move_l(p, ctx.p.insert_speed)
+        f = ctx.force()
+        if f0 and f and None not in f0 and None not in f:
+            contact = math.dist(f, f0)
+            ctx.runner.peak = max(ctx.runner.peak, contact)
+            ctx.robot.tries.note_peak(contact)
+            if contact > ctx.p.insert_force_n:
+                raise StepFailed(f"force limit {contact:.1f} N at {(approach[2] - p[2])*1000:.1f} mm depth")
+
+
+def step_verify(ctx: SkillContext, end: str):
+    # TODO: force signature + tug on the boot (PDF step 7). Baseline: release and retreat.
+    ctx.gripper_open()
+    ctx.rel_z(ctx.p.backoff_mm / 1000.0 * 2)
+    ctx.event("seated: position check only (tug test not implemented yet)")
+
+
+STEP_FUNCS = {"locate": step_locate, "grasp": step_grasp, "extract": step_extract, "transfer": step_transfer,
+              "align": step_align, "insert": step_insert, "verify": step_verify}
+
+
+# ====================================================================== runner
+class SkillRunner:
+    def __init__(self, robot, params: SkillParams | None = None):
+        self.robot = robot
+        self.params = params or SkillParams()
+        self.cancel = threading.Event()
+        self.running = False
+        self.name = ""
+        self.plan: list[dict] = []     # [{"end", "step", "state": pending|active|done|failed|skipped, "attempt"}]
+        self.events: list[dict] = []
+        self.result: str | None = None
+        self.peak = 0.0
+        self.t0 = 0.0
+        self.recoveries = 0
+
+    def event(self, text: str, kind: str = "info"):
+        self.events.append({"t": time.strftime("%H:%M:%S"), "text": text, "kind": kind})
+        self.events = self.events[-40:]
+        self.robot.log("skill", text, kind)
+
+    def status(self) -> dict:
+        cur = next((p for p in self.plan if p["state"] == "active"), None)
+        return {
+            "running": self.running,
+            "name": self.name,
+            "plan": self.plan,
+            "current": cur,
+            "events": self.events[-12:],
+            "result": self.result,
+            "elapsed_s": round(time.time() - self.t0, 1) if self.running else None,
+            "params": {"insert_force_n": self.params.insert_force_n, "insert_speed_mm_s": self.params.insert_speed * 1000,
+                       "max_insert_attempts": self.params.max_attempts.get("insert", 1)},
+        }
+
+    def make_plan(self, kind: str, end: str | None, step: str | None) -> list[dict]:
+        if kind == "full":
+            return [{"end": e, "step": s, "state": "pending", "attempt": 0} for e in ("A", "B") for s in STEPS]
+        if kind == "end":
+            return [{"end": end, "step": s, "state": "pending", "attempt": 0} for s in STEPS]
+        return [{"end": end, "step": step, "state": "pending", "attempt": 0}]
+
+    def run(self, who: str, kind: str, end: str | None = None, step: str | None = None) -> str:
+        """Blocking; called on the robot's motion worker (busy is held for the whole run)."""
+        self.cancel.clear()
+        self.plan = self.make_plan(kind, end, step)
+        self.name = {"full": "Full run (A then B)", "end": f"End {end}: all steps"}.get(kind, f"{step} {end}")
+        self.events = []
+        self.result = None
+        self.peak = 0.0
+        self.recoveries = 0
+        self.running = True
+        self.t0 = time.time()
+        own_try = not self.robot.tries.current
+        if own_try:
+            self.robot.tries.start(who, f"skill: {self.name}")
+        ok = False
+        reason = ""
+        try:
+            for item in self.plan:
+                self._run_step(item)
+            ok = True
+            self.result = "success"
+            self.event(f"{self.name}: done in {time.time() - self.t0:.0f} s", "success")
+            return "success"
+        except Cancelled:
+            reason = "stopped by the operator"
+            self.result = "stopped"
+            self.event("STOP: run aborted, no retry", "error")
+            raise CellError("stopped: run aborted by STOP")
+        except StepFailed as e:
+            reason = e.reason
+            self.result = "failed"
+            self.event(f"failed: {e.reason}", "error")
+            raise CellError(f"skill failed: {e.reason}")
+        finally:
+            for item in self.plan:
+                if item["state"] in ("pending", "active"):
+                    item["state"] = "failed" if item["state"] == "active" else "skipped"
+            self.running = False
+            self.robot._busy_label_override = None
+            if own_try and self.robot.tries.current:
+                self.robot.tries.end(ok, "" if ok else reason)
+
+    def _run_step(self, item: dict):
+        step, end = item["step"], item["end"]
+        func = STEP_FUNCS[step]
+        max_att = self.params.max_attempts.get(step, 1)
+        item["state"] = "active"
+        self.robot.tries.step(step)
+        ctx = SkillContext(self.robot, self)
+        for attempt in range(1, max_att + 1):
+            ctx.attempt = item["attempt"] = attempt
+            self.robot._busy_label_override = f"skill: {step} {end}" + (f" (try {attempt})" if attempt > 1 else "")
+            try:
+                func(ctx, end)
+                item["state"] = "done"
+                return
+            except Cancelled:
+                raise
+            except StepFailed as e:
+                if not e.recoverable or attempt == max_att:
+                    item["state"] = "failed"
+                    raise StepFailed(f"{step} {end}: {e.reason}" + (f" after {attempt} attempts" if attempt > 1 else ""), False)
+                self.event(f"retry {attempt}/{max_att - 1} in {step} {end}: {e.reason} → back off", "recovery")
+                self.robot.tries.add_retry()
+                ctx.spiral += 1  # a jam: search the next position
+                self._back_off(ctx)
+            except CellError as e:
+                msg = str(e).lower()
+                # Decide by our own STOP flag and the robot's real mode, not by the error text:
+                # a protective stop can also end a move with a "stopped ..." message.
+                if self.cancel.is_set():
+                    raise Cancelled()
+                protective = "protective" in msg or self._mode_is_protective()
+                if not protective and "stopped" in msg:
+                    raise Cancelled()  # stopped from elsewhere (e.g. another tool): never retry on our own
+                if protective:
+                    if self.recoveries >= self.params.max_recoveries or attempt == max_att:
+                        item["state"] = "failed"
+                        raise StepFailed(f"{step} {end}: protective stop, recovery limit reached", False)
+                    self.recoveries += 1
+                    self.robot.tries.add_recovery()
+                    self.event(f"protective stop in {step} {end} → recover, back off, retry", "recovery")
+                    time.sleep(0.3)
+                    self.cell_recover()
+                    self._back_off(ctx)
+                    continue
+                item["state"] = "failed"
+                raise StepFailed(f"{step} {end}: {e}", False)
+
+    def _mode_is_protective(self) -> bool:
+        try:
+            return "protective" in str(self.robot.cell.state().get("mode", "")).lower()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def cell_recover(self):
+        self.robot.cell.recover()
+        for _ in range(30):  # wait until the cell reports ready again
+            if str(self.robot.cell.state().get("mode")) == "ready":
+                return
+            time.sleep(0.1)
+        raise StepFailed("did not become ready after recover", False)
+
+    def _back_off(self, ctx: SkillContext):
+        ctx.rel_z(self.params.backoff_mm / 1000.0)

@@ -19,8 +19,12 @@ STATIC = Path(__file__).parent / "static"
 
 def make_cell(settings: Settings):
     if settings.mock:
+        import os
+
         from .fake_cell import FakeCell
-        return FakeCell()
+        cell = FakeCell()
+        cell.time_scale = float(os.environ.get("CELL_MOCK_TIME_SCALE", "1.0"))  # e.g. 0.3 for a quicker mock demo
+        return cell
     if not settings.address or not settings.token:
         raise SystemExit("Set CELL_ADDRESS and CELL_TOKEN (env or .env), or run with CELL_MOCK=1.")
     from cell_api import Cell
@@ -192,6 +196,34 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         return driver_action(body, lambda n: robot.go_to_pose(n, str(body.get("name", "")), body.get("speed")),
                              need_ack=True)
 
+    # ---------------------------------------------------------------- skills
+    @app.post("/api/skills/run")
+    def skills_run(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.run_skill(n, str(body.get("kind")), body.get("end"), body.get("step")),
+                             need_ack=True)
+
+    # ---------------------------------------------------------------- recording + teleop
+    @app.post("/api/record/start")
+    def record_start(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.record_start(n, str(body.get("task") or "")))
+
+    @app.post("/api/record/stop")
+    def record_stop(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.record_stop(n, str(body.get("outcome") or "success")))
+
+    @app.post("/api/jog/start")
+    def jog_start(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.jog_start(n, body.get("gripper_force")), need_ack=True)
+
+    @app.post("/api/jog/stop")
+    def jog_stop(body: dict = Body(...)):
+        # like STOP, stopping teleop is allowed for everyone
+        _, name = who(body)
+        try:
+            return {"ok": True, "result": robot.jog_stop(name)}
+        except Refused as e:
+            return err(409, str(e))
+
     # ---------------------------------------------------------------- tries (Log)
     @app.post("/api/tries/start")
     def try_start(body: dict = Body(...)):
@@ -229,6 +261,15 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         cell.inject(str(body.get("fault")))
         robot.log("mock", f"inject {body.get('fault')}", "ok")
         return {"ok": True}
+
+    @app.post("/api/mock/seed")
+    def seed(body: dict = Body(default={})):
+        if not settings.mock:
+            return err(404, "Only in mock mode.")
+        from .fake_cell import seed_demo
+        names = seed_demo(cell, robot.poses)
+        robot.log("mock", "seed demo poses + ports", ", ".join(names))
+        return {"ok": True, "result": names}
 
     app.router.on_shutdown.append(robot.shutdown)
     return app

@@ -259,3 +259,110 @@ def test_peak_force_is_tared():
     assert t.live()["peak_force_n"] < 0.2
     t.track_force([0.7, -2.2, -16.7])      # 12 N push
     assert abs(t.live()["peak_force_n"] - 12.0) < 0.01
+
+
+# ----------------------------------------------------------------------------- phase 3
+
+def seeded(c, cell, scale=0.05):
+    cell.time_scale = scale
+    ready(c)
+    assert c.post("/api/mock/seed", json={}).status_code == 200
+
+
+def run_and_wait(c, timeout=30, **body):
+    r = c.post("/api/skills/run", json={"client": "A", **body})
+    assert r.status_code == 200, r.json()
+    wait(lambda: status(c)["skill"]["result"] is not None and not status(c)["busy"], timeout)
+    return status(c)
+
+
+def test_full_run_succeeds_with_spiral_recovery(env):
+    c, cell, _ = env
+    seeded(c, cell)
+    s = run_and_wait(c, kind="full")
+    sk = s["skill"]
+    assert sk["result"] == "success"
+    assert all(p["state"] == "done" for p in sk["plan"]) and len(sk["plan"]) == 14
+    insert_a = next(p for p in sk["plan"] if p["end"] == "A" and p["step"] == "insert")
+    assert insert_a["attempt"] == 2                                  # jammed once, spiral found the hole
+    assert any(e["kind"] == "recovery" for e in sk["events"])
+    row = s["tries_recent"][0]
+    assert row["success"] == "1" and row["retries"] == "1" and float(row["peak_force_n"]) > 15
+
+
+def test_stop_aborts_skill_without_retry(env):
+    c, cell, _ = env
+    seeded(c, cell, scale=0.5)
+    c.post("/api/skills/run", json={"client": "A", "kind": "full"})
+    wait(lambda: status(c)["skill"]["running"])
+    time.sleep(0.5)
+    assert c.post("/api/stop", json={"client": "B"}).status_code == 200   # even a viewer can STOP
+    wait(lambda: not status(c)["busy"], 10)
+    s = status(c)
+    assert s["skill"]["result"] == "stopped"
+    assert s["tries_recent"][0]["success"] == "0" and "stopped" in s["tries_recent"][0]["note"]
+    assert s["last_error"]["text"] == "Stopped by STOP."
+
+
+def test_protective_stop_during_insert_is_recovered(env):
+    c, cell, _ = env
+    seeded(c, cell, scale=0.3)
+    c.post("/api/skills/run", json={"client": "A", "kind": "step", "end": "B", "step": "insert"})
+    wait(lambda: (status(c)["skill"]["current"] or {}).get("step") == "insert")
+    time.sleep(0.3)
+    cell.inject("protective_stop")
+    wait(lambda: not status(c)["busy"], 30)
+    s = status(c)
+    assert s["skill"]["result"] == "success", s["skill"]["events"]
+    assert any("protective stop" in e["text"] for e in s["skill"]["events"])
+    assert s["tries_recent"][0]["recoveries"] == "1"
+
+
+def test_missing_poses_fail_with_clear_message(env):
+    c, cell, _ = env
+    cell.time_scale = 0.05
+    ready(c)
+    s = run_and_wait(c, kind="end", end="A")
+    assert s["skill"]["result"] == "failed"
+    assert "teach these poses first" in s["last_error"]["text"]
+
+
+def test_skill_rules(env):
+    c, cell, _ = env
+    seeded(c, cell)
+    assert c.post("/api/skills/run", json={"client": "B", "kind": "full"}).status_code == 403   # viewer
+    assert c.post("/api/skills/run", json={"client": "A", "kind": "step", "end": "C", "step": "insert"}).status_code == 409
+    c.post("/api/control/take", json={"client": "C", "name": "Cleo", "force": True})
+    r = c.post("/api/skills/run", json={"client": "C", "kind": "full"})
+    assert r.status_code == 428                                           # new driver must confirm the e-stop
+
+
+def test_record_and_teleop(env):
+    c, cell, _ = env
+    ready(c)
+    assert c.post("/api/record/start", json={"client": "A", "task": ""}).status_code == 409
+    assert c.post("/api/record/start", json={"client": "A", "task": "insert SC end B"}).status_code == 200
+    wait(lambda: status(c)["record"]["recording"])
+    assert c.post("/api/record/stop", json={"client": "A", "outcome": "success"}).status_code == 200
+    wait(lambda: not status(c)["record"]["recording"])
+    assert status(c)["record"]["last"]["outcome"] == "success"
+    assert c.post("/api/jog/start", json={"client": "A", "gripper_force": 20}).status_code == 200
+    wait(lambda: status(c)["jog"]["on"])
+    r = c.post("/api/jog", json={"client": "A", "axis": "x", "step": 1})
+    assert r.status_code == 409 and "Teleop" in r.json()["error"]
+    c.post("/api/stop", json={"client": "A"})                             # STOP also ends teleop
+    wait(lambda: not status(c)["jog"]["on"])
+
+
+def test_no_teleop_device_message(env):
+    c, cell, _ = env
+    cell.teleop_device = None
+    ready(c)
+    r = c.post("/api/jog/start", json={"client": "A"})
+    assert r.status_code == 409 and "SpaceMouse" in r.json()["error"]
+
+
+def test_spiral_only_advances_after_a_jam():
+    from src.operator_ui.skills import spiral_offset
+    assert spiral_offset(1, 0.5) == (0.0, 0.0)
+    assert spiral_offset(2, 0.5) == (0.0005, 0.0)

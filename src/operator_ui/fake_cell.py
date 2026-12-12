@@ -35,6 +35,15 @@ class FakeCell:
         self.disconnected = False
         self.calls: list[str] = []
         self._t0 = time.time()
+        # simulated ports: {"x", "y", "surface_z", "tol"} (m). Misaligned below the surface -> contact force.
+        self.holes: list[dict] = []
+        self.stiffness_n_per_mm = 12.0
+        self.contact_n = 0.0
+        self.recording: dict | None = None
+        self.last_episode: dict | None = None
+        self.jog_on = False
+        self.teleop_device = "SpaceMouse (mock)"
+        self.time_scale = 1.0  # tests set < 1 to run motions faster
 
     # ----- fault injection (mock only)
     def inject(self, fault: str) -> None:
@@ -77,7 +86,8 @@ class FakeCell:
         t = time.time() - self._t0
         with self._lock:
             pressing = 3.0 if self.moving else 0.0
-            est = [0.7 + 0.1 * math.sin(t), -2.2 + 0.1 * math.cos(t), -4.7 - pressing + random.gauss(0, 0.05),
+            est = [0.7 + 0.1 * math.sin(t), -2.2 + 0.1 * math.cos(t),
+                   -4.7 - pressing - self.contact_n + random.gauss(0, 0.05),
                    0.4, 0.07, 0.1]
             return {
                 "joint_names": JOINTS,
@@ -128,6 +138,7 @@ class FakeCell:
         """Simulate a blocking motion of `duration` s; apply(fraction) updates the pose."""
         self._stop.clear()
         self.moving = True
+        duration *= self.time_scale
         t0 = time.time()
         try:
             while True:
@@ -136,17 +147,34 @@ class FakeCell:
                     apply(frac)
                 if frac >= 1.0:
                     return "done"
-                if self._stop.wait(0.02):
+                if self._stop.wait(min(0.02, max(duration / 5, 0.002))):
+                    if self.mode == "protective_stop":
+                        raise CellError("protective stop: the controller ended the move")
+                    if self.mode == "emergency_stop":
+                        raise CellError("emergency stop: the controller ended the move")
                     raise CellError("stopped: the move ended early (stop)")
         finally:
             self.moving = False
 
+    def _contact_limit(self, pose):
+        """Clamp a target that would push into the board next to a hole; set the contact force."""
+        pose = list(pose)
+        self.contact_n = 0.0
+        for h in self.holes:
+            d_xy = math.dist(pose[:2], (h["x"], h["y"]))
+            if d_xy < 0.015 and d_xy > h["tol"] and pose[2] < h["surface_z"]:
+                penetration = min(h["surface_z"] - pose[2], 0.0015)  # 1.5 mm compliance, then it jams
+                pose[2] = h["surface_z"] - penetration
+                self.contact_n = self.stiffness_n_per_mm * penetration * 1000
+        return pose
+
     def move_l(self, pose, speed: float = 0.0, acceleration: float = 0.0) -> str:
         self._check_link(); self._log("move_l")
         self._require_ready("move_l")
+        pose = self._contact_limit(pose)
         start = list(self.tcp_pose)
         dist = math.dist(start[:3], pose[:3])
-        dur = max(0.3, dist / (speed or 0.05))
+        dur = max(0.1, dist / (speed or 0.05))
 
         def apply(f):
             self.tcp_pose = [a + (b - a) * f for a, b in zip(start, pose)]
@@ -174,6 +202,7 @@ class FakeCell:
     def move_j(self, joints, speed: float = 0.0, acceleration: float = 0.0) -> str:
         self._check_link(); self._log("move_j")
         self._require_ready("move_j")
+        self.contact_n = 0.0
         start = list(self.position)
         dur = max(0.3, max(abs(a - b) for a, b in zip(start, joints)) / (speed or 0.1))
 
@@ -235,6 +264,75 @@ class FakeCell:
         self.gripper_move(0.0, 20)
         return "closed"
 
+    # ----- recording + teleop (mock)
+    def record_start(self, task: str) -> str:
+        self._check_link()
+        if self.recording:
+            raise CellError("record_start refused: already recording")
+        self.recording = {"task": task[:1000], "t0": time.time(), "episode": f"mock_{int(time.time())}"}
+        return f"recording {self.recording['episode']}"
+
+    def record_stop(self, keep: bool = True, outcome=None, score=None) -> str:
+        self._check_link()
+        if not self.recording:
+            raise CellError("record_stop refused: not recording")
+        r = self.recording
+        self.last_episode = {"episode": r["episode"], "task": r["task"], "seconds": round(time.time() - r["t0"], 1),
+                             "kept": keep, "outcome": outcome}
+        self.recording = None
+        return f"{'kept' if keep else 'discarded'} {r['episode']}"
+
+    def record_status(self) -> dict:
+        self._check_link()
+        r = self.recording
+        return {"recorder": {"recording": bool(r), "episode": r and r["episode"], "task": r and r["task"],
+                             "seconds": r and round(time.time() - r["t0"], 1), "last": self.last_episode,
+                             "free_gb": 104.7},
+                "uploads": {"queue": 0, "uploading": None, "uploaded": [], "error": None, "blocked": [],
+                            "store": "mock"}}
+
+    def jog_start(self, gripper_force=None) -> str:
+        self._check_link()
+        if not self.teleop_device:
+            raise CellError("jog_start refused: no DualShock 3 or SpaceMouse plugged into the Jetson")
+        self._require_ready("jog_start")
+        self.jog_on = True
+        return "jogging on"
+
+    def jog_stop(self) -> str:
+        self._check_link()
+        self.jog_on = False
+        return "jogging off"
+
+    def jog_status(self) -> dict:
+        self._check_link()
+        return {"on": self.jog_on, "why": "" if self.jog_on else "not started: jog_start()",
+                "device": self.teleop_device, "mode": "cartesian" if self.jog_on else None, "warnings": []}
+
     def gripper_stop(self) -> str:
         self._stop.set()
         return "gripper stopped"
+
+
+def seed_demo(cell: "FakeCell", poses, by: str = "mock") -> list[str]:
+    """Mock only: teach a full set of poses and add two ports, so a full run can be shown without the robot.
+
+    Port A's hole is 0.6 mm off the taught pose: the first insert jams, the spiral search finds it (a recovery
+    the demo can show). Port B is exactly where it was taught.
+    """
+    down = [1.0, 0.0, 0.0, 0.0]
+    layout = {
+        "start_A": (0.25, -0.30, 0.100), "approach_start_A": (0.25, -0.30, 0.150),
+        "port_A": (0.40, -0.10, 0.120), "approach_port_A": (0.40, -0.10, 0.135),
+        "start_B": (0.25, -0.20, 0.100), "approach_start_B": (0.25, -0.20, 0.150),
+        "port_B": (0.40, 0.00, 0.120), "approach_port_B": (0.40, 0.00, 0.135),
+        "home": (0.30, -0.20, 0.250),
+    }
+    for name, xyz in layout.items():
+        tcp = list(xyz) + down
+        poses.save(name, cell._joints_from_tcp(tcp), tcp, by)
+    cell.holes = [
+        {"x": 0.40 + 0.0006, "y": -0.10, "surface_z": 0.130, "tol": 0.00035},
+        {"x": 0.40, "y": 0.00, "surface_z": 0.130, "tol": 0.00035},
+    ]
+    return list(layout)

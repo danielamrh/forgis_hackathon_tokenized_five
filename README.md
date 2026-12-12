@@ -45,7 +45,7 @@ SFP insertion force (up to 40 N) is at the RG2-FT grip limit (3–40 N). If End 
 
 ## Operator UI
 
-Local web UI to start, stop and monitor the cell (status, STOP, cameras, jog, gripper, controller lock).
+Local web UI to start, stop and monitor the cell. Tabs: **Cell** (status, cameras, jog, gripper, force plot), **Teach** (freedrive, save poses, go to pose), **Skills** (run steps or a full run, live state machine with recoveries), **Record** (teleop + demo recording), **Log** (tries, counters), **▶ Demo** (one clean screen for the judges).
 
 ```bash
 pip install -r requirements.txt

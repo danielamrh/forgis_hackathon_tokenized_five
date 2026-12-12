@@ -185,3 +185,50 @@ tr.ok-row td:nth-child(3) { color: var(--green); } tr.fail-row td:nth-child(3) {
 /* banner always takes its space: no layout jump (buttons never move under the cursor) */
 .banner { min-height: 50px; }
 .banner.green { background: #e9f7ef; color: #145c34; border-bottom: 2px solid var(--green); font-weight: 500; }
+
+/* ---------------- phase 3 ---------------- */
+.demo-tab { color: var(--blue); font-weight: 700; }
+.step-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0; }
+.step-grid .btn { min-height: 44px; }
+.big-step { font-size: 22px; font-weight: 700; margin: 4px 0 10px; }
+h3.sub { margin: 12px 0 6px; font-size: 14px; }
+.chips { display: grid; gap: 6px; }
+.chip-row { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.chip-end { font-weight: 700; width: 54px; font-size: 13px; }
+.chip { padding: 5px 9px; border-radius: 14px; background: #eceef1; color: #6b7380; font-size: 13px; }
+.chip.active { background: var(--blue); color: #fff; animation: pulse 1.2s infinite; }
+.chip.done { background: #e4f6ec; color: #145c34; }
+.chip.failed { background: #fde8e8; color: #8a1c1a; font-weight: 700; }
+.chip.skipped { background: #f4f5f7; color: #b4bac2; text-decoration: line-through; }
+.events { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 220px; overflow: auto; }
+.events li { padding: 4px 0; border-bottom: 1px solid #f0f1f3; }
+.ev-recovery { color: #7a4d00; font-weight: 600; }
+.ev-error { color: #8a1c1a; font-weight: 600; }
+.ev-success { color: #145c34; font-weight: 600; }
+.rec-line { font-size: 18px; display: flex; align-items: center; gap: 8px; }
+.rec-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--red); animation: pulse 1s infinite; }
+#rec-task { width: 100%; }
+
+/* demo mode: one clean screen */
+body.demo-mode #tabs, body.demo-mode #banner, body.demo-mode .facts, body.demo-mode .control-block { display: none !important; }
+body.demo-mode #topbar { padding: 14px 24px; }
+body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
+.screen.demo { grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 18px 24px; }
+.demo-main { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.demo-step { font-size: 54px; font-weight: 800; line-height: 1.1; }
+.demo-step.run { color: var(--blue); } .demo-step.success { color: var(--green); }
+.demo-step.failed, .demo-step.stopped { color: var(--red); }
+.demo-sub { font-size: 20px; color: var(--muted); min-height: 28px; }
+.demo-chips .chip { font-size: 15px; padding: 7px 12px; }
+.demo-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+.demo-grid .cam-body { max-height: calc(100vh - 380px); }
+.demo-events { max-height: 120px; font-size: 15px; margin-top: 8px; }
+.demo-side { display: grid; gap: 16px; align-content: start; }
+.demo-start { min-height: 120px; font-size: 38px; font-weight: 800; border: 0; border-radius: 16px; background: var(--green);
+  color: #fff; cursor: pointer; }
+.demo-start:disabled { background: #9aa3ad; opacity: 1; }
+.counters.vertical { grid-template-columns: 1fr 1fr; }
+.counters.vertical .counter b { font-size: 36px; }
+.demo-exit { text-align: center; color: var(--muted); font-size: 13px; }
+.reason.center { text-align: center; }
+@media (max-width: 1100px) { .screen.demo, .demo-grid { grid-template-columns: 1fr; } }

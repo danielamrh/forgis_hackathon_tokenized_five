@@ -43,10 +43,10 @@
 <nav id="tabs">
   <button class="tab active" data-tab="cell">Cell</button>
   <button class="tab" data-tab="teach">Teach</button>
-  <button class="tab" data-tab="skills" disabled data-tip="Coming in phase 3">Skills</button>
-  <button class="tab" data-tab="record" disabled data-tip="Coming in phase 3">Record</button>
+  <button class="tab" data-tab="skills">Skills</button>
+  <button class="tab" data-tab="record">Record</button>
   <button class="tab" data-tab="log">Log</button>
-  <button class="tab" data-tab="demo" disabled data-tip="Coming in phase 3">Demo</button>
+  <button class="tab demo-tab" data-tab="demo">▶ Demo</button>
   <span class="now-next"><span class="muted">Now:</span> <b id="now">–</b></span>
 </nav>
 
@@ -162,6 +162,8 @@
         <button class="btn small" data-fault="disconnect">Disconnect</button>
         <button class="btn small" data-fault="reconnect">Reconnect</button>
       </div>
+      <div class="row"><button class="btn small" id="mock-seed">Seed demo poses + ports</button>
+        <span class="muted small-text">Port A is 0.6 mm off: the first insert jams, the spiral finds it.</span></div>
     </div>
   </section>
 </main>
@@ -218,7 +220,7 @@
       <div class="counter"><b id="c-tries">0</b><span>tries</span></div>
       <div class="counter ok"><b id="c-succ">0</b><span>successes</span></div>
       <div class="counter"><b id="c-rate">–</b><span>success rate</span></div>
-      <div class="counter warn"><b id="c-rec">0</b><span>recoveries</span></div>
+      <div class="counter warn"><b id="c-rec">0</b><span>recoveries &amp; retries</span></div>
       <div class="counter"><b id="c-cycle">–</b><span>mean cycle (s)</span></div>
     </div>
 
@@ -255,6 +257,126 @@
       <h3>Action log <span class="muted">every action, also in data/logs/</span></h3>
       <ul class="actions"></ul>
     </div>
+  </section>
+</main>
+
+<!-- ================================================================ SKILLS -->
+<main id="screen-skills" class="screen hidden">
+  <section class="left">
+    <div class="cams">
+      <div class="cam" data-cam="cam1">
+        <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>
+          <button class="btn small snap" data-cam="cam1">Snapshot</button></div>
+        <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="feel-head"><h3>Force <span class="muted">last 10 s</span></h3><span class="muted force-src"></span></div>
+      <canvas class="plot" data-plot="main" height="150"></canvas>
+    </div>
+  </section>
+  <section class="side">
+    <div class="panel">
+      <h3>Run <span class="muted">baseline skills on taught poses</span></h3>
+      <div class="row">
+        <span class="seg-label">Cable end</span>
+        <div class="seg" id="sk-end"><button data-v="A" class="on">A · LC → Port A</button><button data-v="B">B · SC → Port B</button></div>
+      </div>
+      <div class="step-grid" id="sk-steps"></div>
+      <div class="row">
+        <button class="btn big" id="sk-end-all">All steps, this end</button>
+        <button class="btn big primary" id="sk-full">▶ Full run (A then B)</button>
+      </div>
+      <div class="reason" id="sk-reason"></div>
+      <div class="muted small-text" id="sk-params"></div>
+    </div>
+    <div class="panel">
+      <h3>State machine <span class="muted" id="sk-name"></span></h3>
+      <div class="big-step" id="sk-current">Idle</div>
+      <div class="chips" id="sk-chips"></div>
+      <h3 class="sub">Events &amp; recoveries</h3>
+      <ul class="events" id="sk-events"><li class="muted">No run yet.</li></ul>
+    </div>
+  </section>
+</main>
+
+<!-- ================================================================ RECORD -->
+<main id="screen-record" class="screen hidden">
+  <section class="left">
+    <div class="cams two">
+      <div class="cam" data-cam="cam1">
+        <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>
+          <button class="btn small snap" data-cam="cam1">Snapshot</button></div>
+        <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
+      <div class="cam" data-cam="cam3">
+        <div class="cam-head"><span class="cam-title">Fixed (cam3)</span>
+          <button class="btn small snap" data-cam="cam3">Snapshot</button></div>
+        <div class="cam-body"><img alt="fixed camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
+    </div>
+  </section>
+  <section class="side">
+    <div class="panel">
+      <h3>1 · Teleop <span class="muted">drive with the SpaceMouse / gamepad at the cell</span></h3>
+      <div class="row">
+        <label>Gripper force <input type="number" id="jog-force" value="20" min="3" max="40" step="1"> <i>N</i></label>
+        <button class="btn big" id="jog-on">Teleop ON</button>
+        <button class="btn big" id="jog-off">Teleop OFF</button>
+      </div>
+      <div class="muted small-text" id="jog-status">–</div>
+      <div class="reason" id="jog-reason2"></div>
+    </div>
+    <div class="panel">
+      <h3>2 · Record a demo <span class="muted">MCAP episode, uploaded by the cell</span></h3>
+      <div id="rec-idle">
+        <div class="row"><input type="text" id="rec-task" maxlength="1000" value="insert SC end B into port B"></div>
+        <div class="row"><button class="btn big primary" id="rec-start">● Start recording</button></div>
+      </div>
+      <div id="rec-live" class="hidden">
+        <div class="rec-line"><span class="rec-dot"></span> Recording <b id="rec-secs">0</b> s
+          <span class="muted">(stops by itself after 10 min)</span></div>
+        <div class="muted small-text" id="rec-taskline"></div>
+        <div class="row">
+          <button class="btn big ok-btn" id="rec-ok">✓ Stop: success</button>
+          <button class="btn big fail-btn" id="rec-fail">✗ Stop: failure</button>
+          <button class="btn ghost" id="rec-discard">Discard</button>
+        </div>
+      </div>
+      <div class="muted small-text" id="rec-last"></div>
+      <div class="reason" id="rec-reason"></div>
+    </div>
+  </section>
+</main>
+
+<!-- ================================================================ DEMO -->
+<main id="screen-demo" class="screen demo hidden">
+  <section class="demo-main">
+    <div class="demo-step" id="demo-step">Ready</div>
+    <div class="demo-sub" id="demo-sub">Press Start to run the full task.</div>
+    <div class="chips demo-chips" id="demo-chips"></div>
+    <div class="demo-grid">
+      <div class="cam" data-cam="cam1">
+        <div class="cam-head"><span class="cam-title">Wrist (cam1)</span><button class="btn small snap hidden" data-cam="cam1">Snapshot</button></div>
+        <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
+      <div class="panel">
+        <h3>Force <span class="muted">last 10 s</span></h3>
+        <canvas class="plot" data-plot="main" height="220"></canvas>
+        <ul class="events demo-events" id="demo-events"></ul>
+      </div>
+    </div>
+  </section>
+  <section class="demo-side">
+    <button class="demo-start" id="demo-start">▶ Start</button>
+    <div class="reason center" id="demo-reason"></div>
+    <div class="counters vertical">
+      <div class="counter"><b class="d-tries">0</b><span>tries</span></div>
+      <div class="counter ok"><b class="d-succ">0</b><span>successes</span></div>
+      <div class="counter warn"><b class="d-rec">0</b><span>recoveries</span></div>
+      <div class="counter"><b class="d-cycle">–</b><span>mean cycle (s)</span></div>
+    </div>
+    <a href="#" id="demo-exit" class="demo-exit">Exit demo mode</a>
   </section>
 </main>
 
