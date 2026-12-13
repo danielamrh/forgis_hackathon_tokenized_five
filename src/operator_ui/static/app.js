@@ -795,6 +795,25 @@ function placeSharedPanels(name) {
 $("jog-panel").querySelector("h3").addEventListener("click", () => {
   if ($("jog-panel").classList.contains("rm-collapsible")) $("jog-panel").classList.toggle("open");
 });
+// Cell viewport: Cameras (both) | Wrist | Overhead | 3D twin. The twin's own cards (Target / Go, ports from the camera)
+// show only when they make sense. Remembered in this browser.
+const CELL_VIEWS = ["cams", "wrist", "overhead", "twin"];
+let cellView = CELL_VIEWS.includes(localStorage.getItem("c06_view")) ? localStorage.getItem("c06_view") : "cams";
+function setCellView(v) {
+  if (!CELL_VIEWS.includes(v)) return;
+  cellView = v;
+  localStorage.setItem("c06_view", v);
+  $$("#vp-seg button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  const cams = $("vp-cams");
+  cams.classList.toggle("hidden", v === "twin");
+  cams.classList.toggle("only-wrist", v === "wrist");
+  cams.classList.toggle("only-over", v === "overhead");
+  $("vp-twin").classList.toggle("hidden", v !== "twin");
+  CELL_VIEWS.forEach((x) => document.body.classList.toggle(`view-${x}`, x === v));
+  if (window.c06vision) window.c06vision.render();
+}
+$$("#vp-seg button").forEach((b) => (b.onclick = () => setCellView(b.dataset.v)));
+
 function showTab(name) {
   placeSharedPanels(name);
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
@@ -1106,9 +1125,8 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (typing || !$("modal").classList.contains("hidden")) return;
-  const onRemote = !$("screen-remote").classList.contains("hidden");
-  if ($("screen-cell").classList.contains("hidden") && !onRemote) return; // jog keys on Cell and Remote 3D
-  if (onRemote && ["q", "e"].includes(e.key.toLowerCase())) return;      // Remote: W/E switch the 3D handle
+  if ($("screen-cell").classList.contains("hidden")) return;              // jog keys on the Cell screen
+  if (cellView === "twin" && ["q", "e"].includes(e.key.toLowerCase())) return;   // 3D twin: W/E switch the handle
   if (["1", "2", "3"].includes(e.key)) {
     const b = $$("#step-lin button")[+e.key - 1];
     if (b) b.click();
@@ -1124,10 +1142,12 @@ document.addEventListener("keydown", (e) => {
 });
 
 // helpers for remote.js (the 3D Remote tab is an ES module)
-window.c06 = { status: () => S, api, toast, modal, motionBlock, driverBlock };
+window.c06 = { status: () => S, api, toast, modal, motionBlock, driverBlock, setView: setCellView, view: () => cellView };
 
 // ------------------------------------------------------------------ start
 connectWs();
 setInterval(camLoop, 333);
 const savedTab = localStorage.getItem("c06_tab");
+if (savedTab === "remote") localStorage.setItem("c06_view", "twin");     // the old Remote 3D tab is now Cell → 3D twin
+setCellView(savedTab === "remote" ? "twin" : cellView);
 showTab(savedTab && $(`screen-${savedTab}`) ? savedTab : "cell");

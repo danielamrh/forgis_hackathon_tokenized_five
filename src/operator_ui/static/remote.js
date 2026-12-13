@@ -9,7 +9,6 @@ import URDFLoader from "/static/vendor/urdf-loader/URDFLoader.js";
 
 const C = window.c06;               // helpers from app.js: status(), api(), toast(), motionBlock(), ...
 const $ = (id) => document.getElementById(id);
-const screen = $("screen-remote");
 const host = $("rm-view");
 
 // ---------------------------------------------------------------- scene
@@ -339,7 +338,7 @@ function view(name) {
 document.querySelectorAll(".rm-view-btn").forEach((b) => (b.onclick = () => view(b.dataset.v)));
 
 document.addEventListener("keydown", (e) => {
-  if (screen.classList.contains("hidden")) return;
+  if (!host.offsetParent) return;                   // keys only while the 3D twin is on screen
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) && e.target.type !== "range") return;
   if (!document.getElementById("modal").classList.contains("hidden")) return;
   if (e.key === "Enter") { e.preventDefault(); go(); }
@@ -383,7 +382,7 @@ new ResizeObserver(resize).observe(host);
 const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 function frame() {
   requestAnimationFrame(frame);
-  if (screen.classList.contains("hidden")) return;     // render only while the Remote tab is shown
+  if (!host.offsetParent) return;                       // render only while the 3D twin is on screen
   if (robot && goal) {
     for (let i = 0; i < 6; i++) {
       shown[i] += (goal[i] - shown[i]) * 0.35;           // smooth the 10 Hz updates
