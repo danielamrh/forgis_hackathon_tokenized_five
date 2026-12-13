@@ -37,6 +37,7 @@ class ForceGuard:
         self._stop, self._on_trip = stop, on_trip
         self._lock = threading.RLock()      # held during a trip INCLUDING the stop call, see take_trip()
         self.zero: list[float] | None = None
+        self.zero_pose: list[float] | None = None   # where the zero was taken: the estimate's offset depends on the pose
         self.last: list[float] | None = None
         self.contact: float | None = None
         self.armed = False
@@ -75,6 +76,7 @@ class ForceGuard:
             self.last = f
             if self.zero is None:
                 self.zero = list(f)
+                self.zero_pose = st.get("tcp_pose")
             self.contact = math.dist(f, self.zero)
             if not self.armed or self.trip:
                 return
@@ -119,6 +121,7 @@ class ForceGuard:
             self.sample(st)
             if self.last:
                 self.zero, self.contact = list(self.last), 0.0
+                self.zero_pose = st.get("tcp_pose")
 
     def tare_if_free(self) -> None:
         """For skill steps that start in free air: zero only if nothing is pressing or pulling already.

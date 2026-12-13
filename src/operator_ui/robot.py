@@ -365,9 +365,43 @@ class RobotService:
             self.last_error = {"text": "Force limit, but STOP could not reach the cell → use the e-stop!",
                                "details": ForceGuard.text(trip), "time": time.time()}
 
+    # The motor-current estimate has a pose-dependent offset (gravity / payload model): after the arm has moved far
+    # (teleop, freedrive, a run) the old zero can be off by 100 N, and the first jog trips at once. The fingertip
+    # sensors measure the real force on the gripped part, so when they show no push/pull AND the arm is clearly
+    # somewhere else than at the last zero, a new zero is safe. Small jogs near the zero keep it (a cable that gets
+    # tighter bit by bit must still reach the limit), and without fingertip data nothing changes.
+    REZERO_MOVE_M = 0.05
+    REZERO_ROT_DEG = 10.0
+    FT_FREE_N = 2.0
+
+    def _rezero_if_moved_and_free(self) -> None:
+        g, ft = self.guard, self.fingertip
+        try:
+            if not ft.available():
+                return
+            pp = ft.push_pull()
+            if pp is None or abs(pp) > self.FT_FREE_N:
+                return
+            pose, zp = self.cell.state().get("tcp_pose"), g.zero_pose
+            if not pose:
+                return
+            if zp:
+                moved = math.dist(pose[:3], zp[:3])
+                dot = min(1.0, abs(sum(a * b for a, b in zip(pose[3:7], zp[3:7]))))
+                turned = math.degrees(2 * math.acos(dot))
+                if moved < self.REZERO_MOVE_M and turned < self.REZERO_ROT_DEG:
+                    return
+            before = g.contact
+            g.tare()
+            self.log("system", "force zero (auto)",
+                     f"arm moved since the last zero, fingertips free ({pp:+.1f} N); estimate was {before or 0:.0f} N")
+        except Exception:  # noqa: BLE001  (no auto zero is the safe default)
+            return
+
     def _guarded(self, fn, step: str):
         """Run one manual motion with the force guard on."""
         g = self.guard
+        self._rezero_if_moved_and_free()
         g.begin(step)
         try:
             res = fn()

@@ -42,6 +42,7 @@ class FakeCell:
         self.holes: list[dict] = []
         self.stiffness_n_per_mm = 12.0
         self.contact_n = 0.0
+        self.est_bias_n = 0.0   # tests: the real estimate's pose-dependent offset (e.g. 117 N after a far teleop move)
         self.snag: list[float] | None = None   # where the cable got stuck: it pulls harder with every mm from here
         self.snag_n_per_mm = 3.0
         self.recording: dict | None = None
@@ -97,7 +98,7 @@ class FakeCell:
             pressing = 3.0 if self.moving else 0.0
             pull = self.snag_n_per_mm * 1000 * math.dist(self.tcp_pose[:3], self.snag) if self.snag else 0.0
             est = [0.7 + pull + 0.1 * math.sin(t), -2.2 + 0.1 * math.cos(t),
-                   -4.7 - pressing - self.contact_n + random.gauss(0, 0.05),
+                   -4.7 - pressing - self.contact_n - self.est_bias_n + random.gauss(0, 0.05),
                    0.4, 0.07, 0.1]
             return {
                 "joint_names": JOINTS,

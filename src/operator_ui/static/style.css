@@ -414,3 +414,7 @@ body.demo-mode .cb-team { font-size: 20px; letter-spacing: 6px; }
 /* Demo: the state text is shown big on the page, but the action it asks for (Take control, Enable, Recover)
    stays clickable in the bar */
 body.demo-mode .cb-state .cb-actions { visibility: visible; }
+/* the action the state asks for sits right next to the state text (not pushed into the middle of the bar,
+   where it collided with the team name); on narrower bars the name gives way to the action */
+.cb-actions { margin-left: 14px; }
+@media (max-width: 1600px) { #topbar:has(.cb-actions > button:not(.hidden)) .cb-team { display: none; } }

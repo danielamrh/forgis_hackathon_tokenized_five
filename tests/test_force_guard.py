@@ -103,3 +103,37 @@ def test_teleop_is_displayed_but_not_stopped(env):
     wait(lambda: guard(c)["level"] == "red")
     time.sleep(0.4)
     assert "stop" not in cell.calls and guard(c)["trips"] == 0
+
+
+def _moved_far_with_stale_zero(c, cell):
+    """Like on C-06: the zero was taken at one pose, then the arm went far away (teleop) and the motor-current
+    estimate there is off by ~117 N although nothing touches the gripper."""
+    ready(c)
+    wait(lambda: guard(c)["contact_n"] is not None)
+    cell.tcp_pose[0] -= 0.12
+    cell.tcp_pose[1] -= 0.30
+    cell.est_bias_n = 117.0
+    wait(lambda: (guard(c)["contact_n"] or 0) > 100)
+
+
+def test_far_move_with_free_fingertips_takes_a_new_zero(env):
+    c, cell, _ = env
+    _moved_far_with_stale_zero(c, cell)
+    c.post("/api/jog", json={"client": "A", "axis": "x", "step": 5, "speed": 0.02})
+    wait(lambda: not status(c)["busy"])
+    s = status(c)
+    assert guard(c)["trips"] == 0 and s["last_error"] is None
+    assert guard(c)["contact_n"] < 10
+    assert any(a["action"] == "force zero (auto)" for a in s["actions"])
+
+
+def test_no_auto_zero_while_the_fingertips_feel_a_pull(env):
+    c, cell, _ = env
+    cell.snag_n_per_mm = 8.0
+    _moved_far_with_stale_zero(c, cell)
+    cell.snag = [cell.tcp_pose[0] - 0.004, cell.tcp_pose[1], cell.tcp_pose[2]]   # a stuck cable already pulls 32 N
+    wait(lambda: (status(c)["fingertip"].get("push_pull_n") or 0) < -20)          # the pads feel it
+    c.post("/api/jog", json={"client": "A", "axis": "x", "step": 5, "speed": 0.02})
+    wait(lambda: guard(c)["trips"] >= 1)
+    wait(lambda: not status(c)["busy"])
+    assert not any(a["action"] == "force zero (auto)" for a in status(c)["actions"])
