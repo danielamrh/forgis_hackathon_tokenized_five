@@ -337,8 +337,15 @@ function view(name) {
 }
 document.querySelectorAll(".rm-view-btn").forEach((b) => (b.onclick = () => view(b.dataset.v)));
 
+// The twin shares the screen with the cameras: its keys (W/E/R/Enter) only count after a click into it,
+// a click anywhere else gives them back to the page (jog keys Q/E).
+window.c06twinActive = false;
+document.addEventListener("pointerdown", (e) => {
+  window.c06twinActive = host.contains(e.target);
+  host.classList.toggle("focused", window.c06twinActive);
+}, true);
 document.addEventListener("keydown", (e) => {
-  if (!host.offsetParent) return;                   // keys only while the 3D twin is on screen
+  if (!host.offsetParent || !window.c06twinActive) return;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) && e.target.type !== "range") return;
   if (!document.getElementById("modal").classList.contains("hidden")) return;
   if (e.key === "Enter") { e.preventDefault(); go(); }

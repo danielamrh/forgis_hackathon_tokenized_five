@@ -126,7 +126,7 @@
     const body = $("vis-body");
     if (body.dataset.html !== html) {
       body.innerHTML = html; body.dataset.html = html;
-      const toOverhead = () => { if (C.view && C.view() === "twin") C.setView("overhead"); };   // clicks go on the overhead image
+      const toOverhead = () => { if (C.showView) C.showView("overhead"); };   // clicks go on the overhead image
       body.querySelectorAll(".vis-teach").forEach((b) => (b.onclick = () => { toOverhead(); mode = { kind: "teach", name: b.dataset.name }; render(); }));
       body.querySelectorAll(".vis-forget").forEach((b) => (b.onclick = () => C.api("/api/vision/forget", { name: b.dataset.name })));
       const pt = $("vis-point"); if (pt) pt.onclick = () => { toOverhead(); mode = { kind: "point" }; render(); };

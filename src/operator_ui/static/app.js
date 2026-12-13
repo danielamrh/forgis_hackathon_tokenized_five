@@ -843,24 +843,35 @@ function accordion(name) {
 accordion("ctl");
 accordion("log");
 
-// Cell viewport: Cameras (both) | Wrist | Overhead | 3D twin. The twin's own cards (Target / Go, ports from the camera)
-// show only when they make sense. Remembered in this browser.
-const CELL_VIEWS = ["cams", "wrist", "overhead", "twin"];
-let cellView = CELL_VIEWS.includes(localStorage.getItem("c06_view")) ? localStorage.getItem("c06_view") : "cams";
-function setCellView(v) {
-  if (!CELL_VIEWS.includes(v)) return;
-  cellView = v;
-  localStorage.setItem("c06_view", v);
-  $$("#vp-seg button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
-  const cams = $("vp-cams");
-  cams.classList.toggle("hidden", v === "twin");
-  cams.classList.toggle("only-wrist", v === "wrist");
-  cams.classList.toggle("only-over", v === "overhead");
-  $("vp-twin").classList.toggle("hidden", v !== "twin");
-  CELL_VIEWS.forEach((x) => document.body.classList.toggle(`view-${x}`, x === v));
+// Cell viewport: Wrist, Overhead and 3D twin are on/off toggles (all on by default), shown side by side.
+// The twin's own cards (Target / Go, ports from the camera) show only when they make sense. Remembered in this browser.
+const CELL_VIEWS = ["wrist", "overhead", "twin"];
+let cellViews = (() => {
+  try { const v = JSON.parse(localStorage.getItem("c06_views") || "null"); if (Array.isArray(v) && v.length) return new Set(v.filter((x) => CELL_VIEWS.includes(x))); } catch (e) { /* default */ }
+  return new Set(CELL_VIEWS);
+})();
+function applyCellViews() {
+  if (!cellViews.size) cellViews.add("wrist");
+  localStorage.setItem("c06_views", JSON.stringify([...cellViews]));
+  $$("#vp-seg button").forEach((b) => { const on = cellViews.has(b.dataset.v); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+  const grid = $("vp-cams");
+  grid.querySelector('.cam[data-cam="cam1"]').classList.toggle("hidden", !cellViews.has("wrist"));
+  grid.querySelector('.cam[data-cam="cam2"]').classList.toggle("hidden", !cellViews.has("overhead"));
+  $("vp-twin").classList.toggle("hidden", !cellViews.has("twin"));
+  grid.style.gridTemplateColumns = `repeat(${cellViews.size}, minmax(0, 1fr))`;
+  grid.classList.toggle("single", cellViews.size === 1);
+  grid.classList.toggle("multi", cellViews.size > 1);
+  $("vp-twin").classList.toggle("with-pip", !cellViews.has("wrist"));          // live wrist inset only if the wrist tile is off
+  CELL_VIEWS.forEach((x) => document.body.classList.toggle(`view-${x}`, cellViews.has(x)));
   if (window.c06vision) window.c06vision.render();
 }
-$$("#vp-seg button").forEach((b) => (b.onclick = () => setCellView(b.dataset.v)));
+function toggleCellView(v) {
+  if (cellViews.has(v)) { if (cellViews.size > 1) cellViews.delete(v); else { toast("At least one view stays on."); return; } }
+  else cellViews.add(v);
+  applyCellViews();
+}
+function showCellView(v) { if (!cellViews.has(v)) { cellViews.add(v); applyCellViews(); } }
+$$("#vp-seg button").forEach((b) => (b.onclick = () => toggleCellView(b.dataset.v)));
 
 function showTab(name) {
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
@@ -1173,7 +1184,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (typing || !$("modal").classList.contains("hidden")) return;
   if ($("screen-cell").classList.contains("hidden")) return;              // jog keys on the Cell screen
-  if (cellView === "twin" && ["q", "e"].includes(e.key.toLowerCase())) return;   // 3D twin: W/E switch the handle
+  if (window.c06twinActive && ["q", "e"].includes(e.key.toLowerCase())) return;   // 3D twin focused: W/E switch its handle
   if (["1", "2", "3"].includes(e.key)) {
     const b = $$("#step-lin button")[+e.key - 1];
     if (b) b.click();
@@ -1189,12 +1200,12 @@ document.addEventListener("keydown", (e) => {
 });
 
 // helpers for remote.js (the 3D Remote tab is an ES module)
-window.c06 = { status: () => S, api, toast, modal, motionBlock, driverBlock, setView: setCellView, view: () => cellView };
+window.c06 = { status: () => S, api, toast, modal, motionBlock, driverBlock, showView: showCellView, views: () => [...cellViews] };
 
 // ------------------------------------------------------------------ start
 connectWs();
 setInterval(camLoop, 333);
 const savedTab = localStorage.getItem("c06_tab");
-if (savedTab === "remote") localStorage.setItem("c06_view", "twin");     // the old Remote 3D tab is now Cell → 3D twin
-setCellView(savedTab === "remote" ? "twin" : cellView);
+if (savedTab === "remote") cellViews.add("twin");                         // the old Remote 3D tab is now the Cell twin tile
+applyCellViews();
 showTab(savedTab && $(`screen-${savedTab}`) ? savedTab : "cell");

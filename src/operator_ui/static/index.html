@@ -61,7 +61,7 @@
   <section class="left">
     <div class="panel viewport" id="cell-view">
       <div class="vp-head">
-        <div class="seg vp-seg" id="vp-seg"><button data-v="cams" class="on">Cameras</button><button data-v="wrist">Wrist</button><button data-v="overhead">Overhead</button><button data-v="twin">3D twin</button></div>
+        <div class="vp-toggles" id="vp-seg" role="group" aria-label="Views"><button data-v="wrist" class="on" aria-pressed="true">Wrist</button><button data-v="overhead" class="on" aria-pressed="true">Overhead</button><button data-v="twin" class="on" aria-pressed="true">3D twin</button></div><span class="vp-hint muted">click to show / hide</span>
       </div>
       <div class="vp-main">
         <div class="vp-stage">
@@ -76,22 +76,22 @@
             <button class="btn small snap" data-cam="cam2">Snapshot</button></div>
           <div class="cam-body"><img alt="fixed camera"><div class="cam-msg">Waiting for image…</div></div>
         </div>
-      </div>
-      <div class="vp-twin hidden" id="vp-twin">
-        <div class="rm-view" id="rm-view">
-          <div class="rm-top">
-            <div class="seg rm-views">
-              <button class="rm-view-btn on" data-v="iso">3D</button><button class="rm-view-btn" data-v="front">Front</button>
-              <button class="rm-view-btn" data-v="side">Side</button><button class="rm-view-btn" data-v="top">Top</button><button class="rm-view-btn" data-v="tool">Gripper</button>
+        <div class="vp-twin" id="vp-twin">
+          <div class="rm-view" id="rm-view">
+            <div class="rm-top">
+              <div class="seg rm-views">
+                <button class="rm-view-btn on" data-v="iso">3D</button><button class="rm-view-btn" data-v="front">Front</button>
+                <button class="rm-view-btn" data-v="side">Side</button><button class="rm-view-btn" data-v="top">Top</button><button class="rm-view-btn" data-v="tool">Gripper</button>
+              </div>
+              <span class="rm-legend"><i class="lg live"></i>robot (live) <i class="lg tgt"></i>target <i class="lg push"></i>push <i class="lg pull"></i>pull</span>
             </div>
-            <span class="rm-legend"><i class="lg live"></i>robot (live) <i class="lg tgt"></i>target <i class="lg push"></i>push <i class="lg pull"></i>pull</span>
+            <div class="rm-bottom"><span id="rm-mode-note"></span><span id="rm-status"></span>
+              <span class="muted">drag: rotate view · right-drag: pan · wheel: zoom</span></div>
           </div>
-          <div class="rm-bottom"><span id="rm-mode-note"></span><span id="rm-status"></span>
-            <span class="muted">drag: rotate view · right-drag: pan · wheel: zoom</span></div>
-        </div>
-        <div class="cam vp-pip" data-cam="cam1" title="Live wrist camera">
-          <div class="cam-head"><span class="cam-title">Wrist (cam1)</span><button class="btn small snap hidden" data-cam="cam1">Snapshot</button></div>
-          <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+          <div class="cam vp-pip" data-cam="cam1" title="Live wrist camera">
+            <div class="cam-head"><span class="cam-title">Wrist (cam1)</span><button class="btn small snap hidden" data-cam="cam1">Snapshot</button></div>
+            <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
+          </div>
         </div>
       </div>
         </div>
