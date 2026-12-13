@@ -310,14 +310,18 @@ function renderTeach() {
 // Measured push (+) / pull (-) from the RG2-FT fingertips: a fixed 0-50 N scale to each side (ticks every 5 N),
 // with the two editable STOP limits as draggable markers (push right, pull left). The DOM is built once per card
 // and then only updated, so a marker can be dragged while the 10 Hz status keeps coming.
-const PP_RANGE = 50;                       // N at each end of the bar
+// Scale at each end of the bar and the plot, N: editable (+-10 / 25 / 50), remembered in this browser.
+const PP_RANGES = [10, 25, 50];
+let PP_RANGE = PP_RANGES.includes(+localStorage.getItem("c06_pp_range")) ? +localStorage.getItem("c06_pp_range") : 25;
+const ppLabelEvery = () => (PP_RANGE <= 25 ? 5 : 10);     // a number at every 5 N tick up to +-25, every 10 N at +-50
+const ppSigned = (v) => (v > 0 ? `+${v}` : v < 0 ? `−${-v}` : "0");
 const ppPct = (v) => 50 + (Math.max(-PP_RANGE, Math.min(PP_RANGE, v)) / PP_RANGE) * 50;   // -50..+50 N -> 0..100 %
 let ppEdit = null;                         // {push, pull} while dragging or typing (not yet saved)
 function ppTicksHtml() {
   let h = "";
   for (let v = -PP_RANGE; v <= PP_RANGE; v += 5) {
-    const major = v % 10 === 0;
-    h += `<span class="pp-tick${major ? " major" : ""}" style="left:${ppPct(v)}%">${major ? `<i>${Math.abs(v)}</i>` : ""}</span>`;
+    const major = v % ppLabelEvery() === 0;
+    h += `<span class="pp-tick${major ? " major" : ""}" style="left:${ppPct(v)}%">${major ? `<i>${ppSigned(v)}</i>` : ""}</span>`;
   }
   return h;
 }
@@ -333,7 +337,9 @@ function buildPushPull(el) {
     + `<div class="row pp-actions"><button class="btn small pp-zero-btn" title="Part held, not pushed or pulled">Zero push/pull</button>`
     + `<button class="btn small pp-cal-btn" title="Grip the cable, then pull it by hand for 3 s">Calibrate direction…</button>`
     + `<button class="btn small pp-flip-btn" title="A push shows as pull (or the other way round): invert">Flip push ⇄ pull</button>`
-    + `<span class="pp-limits"><span class="muted">Stop at</span> push <input type="number" class="pp-in" data-kind="push" min="5" max="50" step="1">`
+    + `<span class="pp-limits"><label class="pp-scale muted" title="Scale of the bar and the plot">Scale ±`
+    + ` <select class="pp-range">${PP_RANGES.map((r) => `<option value="${r}"${r === PP_RANGE ? " selected" : ""}>${r}</option>`).join("")}</select> N</label>`
+    + `<span class="muted">Stop at</span> push <input type="number" class="pp-in" data-kind="push" min="5" max="50" step="1">`
     + ` pull <input type="number" class="pp-in" data-kind="pull" min="5" max="50" step="1"> <i>N</i>`
     + ` <button class="btn small pp-lim-set">Set</button></span></div>`
     + `<div class="pp-lim-state muted"></div>`;
@@ -367,6 +373,13 @@ function buildPushPull(el) {
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") savePPLimits(); });
   });
   el.querySelector(".pp-lim-set").onclick = savePPLimits;
+  el.querySelector(".pp-range").onchange = (e) => {
+    PP_RANGE = +e.target.value;
+    localStorage.setItem("c06_pp_range", String(PP_RANGE));
+    $$(".pp-gauge").forEach((g) => { g.dataset.built = ""; });   // rebuild the ticks on every card
+    renderPushPull();
+    drawPlots();
+  };
 }
 async function savePPLimits() {
   if (!ppEdit) return;
@@ -415,8 +428,11 @@ function renderPushPull() {
     fill.style.width = `${Math.abs(a - 50)}%`;
     el.querySelector(".pp-lim.push").style.left = `${ppPct(lim.push)}%`;
     el.querySelector(".pp-lim.pull").style.left = `${ppPct(-lim.pull)}%`;
-    el.querySelector(".pp-lim.push b").textContent = `${lim.push}`;
-    el.querySelector(".pp-lim.pull b").textContent = `${lim.pull}`;
+    // a limit outside the scale stays visible, pinned at the edge with an arrow
+    el.querySelector(".pp-lim.push b").textContent = lim.push > PP_RANGE ? `${lim.push} ›` : `${lim.push}`;
+    el.querySelector(".pp-lim.pull b").textContent = lim.pull > PP_RANGE ? `‹ ${lim.pull}` : `${lim.pull}`;
+    el.querySelector(".pp-lim.push").classList.toggle("beyond", lim.push > PP_RANGE);
+    el.querySelector(".pp-lim.pull").classList.toggle("beyond", lim.pull > PP_RANGE);
     el.querySelector(".pp-over.l").style.width = `${ppPct(-lim.pull)}%`;          // zone beyond the pull limit
     el.querySelector(".pp-over.r").style.left = `${ppPct(lim.push)}%`;            // zone beyond the push limit
     el.querySelectorAll(".pp-lim").forEach((m) => m.classList.toggle("locked", !canEdit));
@@ -651,16 +667,23 @@ function drawPushPull(cv, now) {
   // background halves + labels
   ctx.fillStyle = "rgba(37,99,235,0.06)"; ctx.fillRect(padL, padT, w - padL - padR, Y(0) - padT);
   ctx.fillStyle = "rgba(232,89,12,0.07)"; ctx.fillRect(padL, Y(0), w - padL - padR, h - padB - Y(0));
-  for (let v = -m; v <= m; v += 5) {          // grid every 5 N, numbers every 10 N
-    ctx.strokeStyle = v % 10 === 0 ? "rgba(107,115,128,.22)" : "rgba(107,115,128,.09)";
+  for (let v = -m; v <= m; v += 5) {          // grid every 5 N; numbers every 5 N up to +-25, every 10 N at +-50
+    const lab = v % ppLabelEvery() === 0;
+    ctx.strokeStyle = lab ? "rgba(107,115,128,.22)" : "rgba(107,115,128,.09)";
     ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(w - padR, Y(v)); ctx.stroke();
-    if (v % 10 === 0) { ctx.fillStyle = "#6b7380"; ctx.fillText(v > 0 ? `+${v}` : v < 0 ? `−${-v}` : "0", 2, Y(v) + 4); }
+    if (lab) { ctx.fillStyle = "#6b7380"; ctx.fillText(ppSigned(v), 2, Y(v) + 4); }
   }
   ctx.setLineDash([6, 4]); ctx.strokeStyle = "#d0312d"; ctx.lineWidth = 1.5;
-  [limP.push, -limP.pull].forEach((v) => { ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(w - padR, Y(v)); ctx.stroke(); });
+  [limP.push, -limP.pull].forEach((v) => {
+    if (Math.abs(v) > m) return;            // outside the scale: only named at the edge below
+    ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(w - padR, Y(v)); ctx.stroke();
+  });
   ctx.setLineDash([]);
   ctx.fillStyle = "#d0312d";
-  ctx.fillText(`stop ${limP.push} N`, padL + 4, Y(limP.push) - 3); ctx.fillText(`stop ${limP.pull} N`, padL + 4, Y(-limP.pull) + 12);
+  ctx.fillText(limP.push > m ? `stop ${limP.push} N (above scale)` : `stop ${limP.push} N`, padL + 4, Y(Math.min(limP.push, m)) + (limP.push > m ? 11 : -3));
+  ctx.fillText(limP.pull > m ? `stop ${limP.pull} N (below scale)` : `stop ${limP.pull} N`, padL + 4, Y(-Math.min(limP.pull, m)) + (limP.pull > m ? -3 : 12));
+  ctx.save();                                 // values beyond the scale are clipped at the edge, not drawn outside
+  ctx.beginPath(); ctx.rect(padL, padT, w - padL - padR, h - padT - padB); ctx.clip();
   ctx.fillStyle = "#2563eb"; ctx.fillText("push", w - padR - 30, padT + 10);
   ctx.fillStyle = "#e8590c"; ctx.fillText("pull", w - padR - 24, h - padB - 4);
   ctx.strokeStyle = "#9aa3ad"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(padL, Y(0)); ctx.lineTo(w - padR, Y(0)); ctx.stroke();
@@ -677,6 +700,7 @@ function drawPushPull(cv, now) {
     ctx.strokeStyle = (v0 + v1) / 2 >= 0 ? "#2563eb" : "#e8590c";
     ctx.beginPath(); ctx.moveTo(X(t0), Y(v0)); ctx.lineTo(X(t1), Y(v1)); ctx.stroke();
   }
+  ctx.restore();
 }
 
 function drawLines(cv, series, now, unit, emptyMsg, fixedRange, colors = COLORS, dashed = 0) {
@@ -1074,7 +1098,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // helpers for remote.js (the 3D Remote tab is an ES module)
-window.c06 = { status: () => S, api, toast, motionBlock, driverBlock };
+window.c06 = { status: () => S, api, toast, modal, motionBlock, driverBlock };
 
 // ------------------------------------------------------------------ start
 connectWs();

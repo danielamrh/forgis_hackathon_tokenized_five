@@ -101,9 +101,11 @@
       <div class="feel-head">
         <h3>Force history <span class="muted">1 row per second · events highlighted</span></h3>
         <div class="row fh-controls">
-          <select id="fh-day" title="Live or a past day"></select>
+          <button class="btn small" id="fh-rec" title="Save the rows from now until Stop as a recording">● Record</button>
+          <select id="fh-view" title="Live or a saved recording"></select>
           <button class="btn small" id="fh-pause">Pause</button>
           <a class="btn small" id="fh-csv" href="#" download>CSV</a>
+          <button class="btn small ghost" id="fh-del" title="Delete the selected recording">Delete</button>
         </div>
       </div>
       <div class="fh-wrap"><table class="fh-table">

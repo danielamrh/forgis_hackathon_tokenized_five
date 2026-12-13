@@ -432,3 +432,14 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 .fh-table tr.fh-stop td { background: #fde8e8; color: #8a1c1a; font-weight: 600; }
 .fh-table td.ev { white-space: normal; }
 .pp-gauge .pp-bar { margin-top: 24px; }   /* room for the red limit badges above the bar */
+
+.pp-scale { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
+.pp-scale select { padding: 2px 4px; border: 1px solid #c4cad2; border-radius: 6px; background: #fff; }
+.pp-lim.beyond::before { background: repeating-linear-gradient(#d0312d 0 4px, transparent 4px 7px); }
+
+#fh-rec.recording { background: #d0312d; border-color: #d0312d; color: #fff; font-weight: 600; }
+#fh-csv.disabled { opacity: .45; pointer-events: none; }
+.fh-table tr.fh-rec td { background: #eaf1ff; color: #1e40af; font-weight: 600; }
+/* a limit pinned at the edge: its badge stays inside the card */
+.pp-lim.pull.beyond b { left: 3px; transform: none; }
+.pp-lim.push.beyond b { left: auto; right: 3px; transform: none; }

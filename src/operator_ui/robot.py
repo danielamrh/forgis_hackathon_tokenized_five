@@ -154,8 +154,8 @@ class RobotService:
         self._jog: dict = {}
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         from .force_history import ForceHistory
-        # 1 row/s + events, data/logs/force_YYYYMMDD.csv (mock in data/logs/mock/: simulated rows never mix with real ones)
-        self.history = ForceHistory(LOG_DIR / "mock" if settings.mock else LOG_DIR, self._history_sample)
+        # live 1 row/s + events; recordings (Start/Stop) in data/logs/force/ (mock: data/logs/mock/force/, never mixed)
+        self.history = ForceHistory((LOG_DIR / "mock" if settings.mock else LOG_DIR) / "force", self._history_sample)
         self._log_path = LOG_DIR / f"actions_{datetime.now():%Y%m%d}.csv"
         threading.Thread(target=self._poll_state, name="state", daemon=True).start()
         for cam in settings.cameras:  # one thread per camera: a slow one (cam2, 1920x1200) must not slow the others
@@ -377,7 +377,7 @@ class RobotService:
         row = {"time": datetime.now().strftime("%H:%M:%S"), "who": who, "action": action, "result": result}
         self.actions.append(row)
         h = getattr(self, "history", None)
-        if h and (action.startswith("force") or "push/pull" in action or action == "zero force"):
+        if h and action != "force recording" and (action.startswith("force") or "push/pull" in action or action == "zero force"):
             h.event(f"{action}: {result}" + (f" ({who})" if who not in ("system", "force guard") else ""))
         new = not self._log_path.exists()
         with self._log_path.open("a", newline="", encoding="utf-8") as f:
@@ -499,6 +499,32 @@ class RobotService:
         self.lim.save()
         self.log(who, "force limits push/pull", f"push {push:.0f} N, pull {pull:.0f} N")
         return {"push": self.lim.push_stop_n, "pull": self.lim.pull_stop_n}
+
+    def history_start(self, who: str) -> dict:
+        try:
+            res = self.history.start()
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "force recording", f"started {res['id']}")
+        return res
+
+    def history_stop(self, who: str) -> dict:
+        try:
+            res = self.history.stop()
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "force recording", f"stopped {res['id']}: {res['rows']} rows, {res['seconds']} s")
+        return res
+
+    def history_delete(self, who: str, rid: str) -> bool:
+        try:
+            ok = self.history.delete(rid)
+        except ValueError as e:
+            raise Refused(str(e))
+        if not ok:
+            raise Refused("No such recording.")
+        self.log(who, "force recording", f"deleted {rid}")
+        return ok
 
     def zero_force(self, who: str) -> None:
         """Current force = zero. Sends nothing to the robot, so it also works in monitor mode."""

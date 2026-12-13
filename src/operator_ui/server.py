@@ -67,6 +67,15 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         except Refused as e:
             return err(409, str(e))
 
+    def local_action(body: dict, fn):
+        """Changes only this UI's own files: driver only when someone can drive; in monitor mode anyone."""
+        if not settings.read_only:
+            return driver_action(body, fn)
+        try:
+            return {"ok": True, "result": fn(who(body)[1])}
+        except Refused as e:
+            return err(409, str(e))
+
     # ---------------------------------------------------------------- pages
     @app.get("/")
     def index():
@@ -234,17 +243,30 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         return driver_action(body, lambda n: robot.set_pp_limits(n, body.get("push"), body.get("pull")))
 
     @app.get("/api/force/history")
-    def force_history(since: float = 0.0, day: str = ""):
+    def force_history(since: float = 0.0, rec: str = ""):
         h = robot.history
-        rows = h.day(day) if day else h.since(since)
-        return {"ok": True, "rows": rows, "days": h.days(), "today": time.strftime("%Y%m%d")}
+        rows = h.load(rec) if rec else h.since(since)
+        return {"ok": True, "rows": rows, "recordings": h.recordings(), "recording": h.rec_status()}
 
     @app.get("/api/force/history.csv")
-    def force_history_csv(day: str):
-        p = robot.history.day_path(day)
+    def force_history_csv(rec: str):
+        p = robot.history.path(rec)
         if not p:
-            return err(404, "No force history for that day.")
+            return err(404, "No such recording.")
         return FileResponse(p, media_type="text/csv", filename=p.name)
+
+    # recordings change only this UI's own files: like the vision setup (driver, or anyone in monitor mode)
+    @app.post("/api/force/rec/start")
+    def force_rec_start(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.history_start(n))
+
+    @app.post("/api/force/rec/stop")
+    def force_rec_stop(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.history_stop(n))
+
+    @app.post("/api/force/rec/delete")
+    def force_rec_delete(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.history_delete(n, str(body.get("id", ""))))
 
     @app.post("/api/force/limit")
     def force_limit(body: dict = Body(...)):
@@ -335,15 +357,6 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
             return err(409, str(e))
 
     # ---------------------------------------------------------------- port vision (sends nothing to the robot)
-    def local_action(body: dict, fn):
-        """Changes only this UI's own files: driver only when someone can drive; in monitor mode anyone."""
-        if not settings.read_only:
-            return driver_action(body, fn)
-        try:
-            return {"ok": True, "result": fn(who(body)[1])}
-        except Refused as e:
-            return err(409, str(e))
-
     @app.post("/api/vision/teach")
     def vision_teach(body: dict = Body(...)):
         return local_action(body, lambda n: robot.vision_teach(n, str(body.get("name", "")), body.get("u"), body.get("v")))

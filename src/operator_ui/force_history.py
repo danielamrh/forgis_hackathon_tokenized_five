@@ -1,7 +1,8 @@
-"""Force history: one row per second plus event rows (stops, limit changes, zeroing), live and per day.
+"""Force history: one row per second plus event rows (stops, limit changes, zeroing), live and as recordings.
 
-- Live: the last 10 minutes in memory (the UI polls rows newer than the last one it has).
-- Past: every row is appended to data/logs/force_YYYYMMDD.csv (gitignored), one file per day.
+- Live: the last 10 minutes, always, in memory only (the UI polls rows newer than the last one it has).
+- Recordings: saved only between Start and Stop, one CSV per recording in data/logs/force/rec_YYYYMMDD_HHMMSS.csv
+  (gitignored). They can be listed, opened, downloaded and deleted. The action log keeps every stop anyway.
 Columns: time, push_pull_n (measured, + push / - pull), grip_n, contact_n (motor-current estimate), gripper_mm,
 action (what the arm was doing), event (empty for the 1 s rows).
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 COLUMNS = ["time", "push_pull_n", "grip_n", "contact_n", "gripper_mm", "action", "event"]
 LIVE_ROWS = 600            # 10 min at 1 row/s (events come on top)
 PERIOD_S = 1.0
-DAY_RE = re.compile(r"^\d{8}$")
+REC_RE = re.compile(r"^rec_\d{8}_\d{6}$")
 
 
 class ForceHistory:
@@ -28,6 +29,7 @@ class ForceHistory:
         self._sample = sample                 # () -> dict with the COLUMNS values (without time/event)
         self._lock = threading.Lock()
         self.rows: deque = deque(maxlen=LIVE_ROWS + 200)
+        self.rec: dict | None = None          # {"id", "path", "t0", "rows"} while recording
         self._running = True
         threading.Thread(target=self._loop, name="force-history", daemon=True).start()
 
@@ -46,16 +48,17 @@ class ForceHistory:
                **{k: d.get(k) for k in COLUMNS if k not in ("time", "event")}, "event": event}
         with self._lock:
             self.rows.append(row)
-            self._write(row, now)
+            if self.rec:
+                self._write(self.rec["path"], row)
+                self.rec["rows"] += 1
         return row
 
     def event(self, text: str) -> dict:
         return self.add(event=text)
 
-    def _write(self, row: dict, now: float) -> None:
-        path = self.folder / f"force_{datetime.fromtimestamp(now):%Y%m%d}.csv"
+    @staticmethod
+    def _write(path: Path, row: dict) -> None:
         try:
-            self.folder.mkdir(parents=True, exist_ok=True)
             new = not path.exists()
             with path.open("a", newline="", encoding="utf-8") as f:
                 w = csv.writer(f)
@@ -65,28 +68,73 @@ class ForceHistory:
         except OSError:
             pass
 
-    # ----- reading
-    def since(self, t: float) -> list[dict]:
+    # ----- recordings
+    def start(self) -> dict:
         with self._lock:
-            return [r for r in self.rows if r["t"] > t]
+            if self.rec:
+                raise ValueError("Already recording.")
+            now = time.time()
+            rid = f"rec_{datetime.fromtimestamp(now):%Y%m%d_%H%M%S}"
+            self.folder.mkdir(parents=True, exist_ok=True)
+            path = self.folder / f"{rid}.csv"
+            if path.exists():
+                raise ValueError("Wait a second, then start again.")
+            self.rec = {"id": rid, "path": path, "t0": now, "rows": 0}
+        self.event("recording started")
+        return self.rec_status()
 
-    def days(self) -> list[str]:
-        return sorted((p.stem.split("_", 1)[1] for p in self.folder.glob("force_*.csv")
-                       if DAY_RE.match(p.stem.split("_", 1)[1])), reverse=True)
+    def stop(self) -> dict:
+        if not self.rec:
+            raise ValueError("Not recording.")
+        self.event("recording stopped")
+        with self._lock:
+            done, self.rec = self.rec, None
+        return {"id": done["id"], "rows": done["rows"], "seconds": round(time.time() - done["t0"])}
 
-    def day_path(self, day: str) -> Path | None:
-        if not DAY_RE.match(day or ""):
+    def rec_status(self) -> dict | None:
+        r = self.rec
+        return None if not r else {"id": r["id"], "rows": r["rows"], "seconds": round(time.time() - r["t0"])}
+
+    def path(self, rid: str) -> Path | None:
+        if not REC_RE.match(rid or ""):
             return None
-        p = self.folder / f"force_{day}.csv"
+        p = self.folder / f"{rid}.csv"
         return p if p.exists() else None
 
-    def day(self, day: str, limit: int = 5000) -> list[dict]:
-        p = self.day_path(day)
+    def recordings(self) -> list[dict]:
+        out = []
+        for p in sorted(self.folder.glob("rec_*.csv"), reverse=True):
+            if not REC_RE.match(p.stem):
+                continue
+            try:
+                with p.open(encoding="utf-8") as f:
+                    n = max(0, sum(1 for _ in f) - 1)
+            except OSError:
+                n = 0
+            out.append({"id": p.stem, "started": datetime.strptime(p.stem[4:], "%Y%m%d_%H%M%S").strftime("%d.%m. %H:%M:%S"),
+                        "rows": n, "active": bool(self.rec and self.rec["id"] == p.stem)})
+        return out
+
+    def load(self, rid: str, limit: int = 20000) -> list[dict]:
+        p = self.path(rid)
         if not p:
             return []
         with p.open(newline="", encoding="utf-8") as f:
-            rows = list(csv.DictReader(f))
-        return rows[-limit:]
+            return list(csv.DictReader(f))[-limit:]
+
+    def delete(self, rid: str) -> bool:
+        p = self.path(rid)
+        if not p:
+            return False
+        if self.rec and self.rec["id"] == rid:
+            raise ValueError("Stop the recording first.")
+        p.unlink()
+        return True
+
+    # ----- live
+    def since(self, t: float) -> list[dict]:
+        with self._lock:
+            return [r for r in self.rows if r["t"] > t]
 
     def shutdown(self) -> None:
         self._running = False

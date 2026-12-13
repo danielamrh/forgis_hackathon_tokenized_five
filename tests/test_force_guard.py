@@ -172,18 +172,30 @@ def test_pp_limits_are_checked_saved_and_driver_only(env):
     assert saved["push_stop_n"] == 12.0 and saved["pull_stop_n"] == 33.0
 
 
-def test_force_history_rows_events_and_day_file(env):
+def test_force_history_live_rows_and_recordings(env):
     c, cell, _ = env
     ready(c)
     time.sleep(2.3)
     r = c.get("/api/force/history?since=0").json()
-    assert len(r["rows"]) >= 2 and {"time", "push_pull_n", "grip_n", "contact_n", "gripper_mm", "action", "event"} <= set(r["rows"][0])
-    last = r["rows"][-1]["t"]
+    assert len(r["rows"]) >= 2 and r["recording"] is None and r["recordings"] == []     # live only, nothing saved
+    assert {"time", "push_pull_n", "grip_n", "contact_n", "gripper_mm", "action", "event"} <= set(r["rows"][0])
+    assert c.post("/api/force/rec/start", json={"client": "B"}).status_code == 403          # driver only
+    rid = c.post("/api/force/rec/start", json={"client": "A"}).json()["result"]["id"]
+    assert c.post("/api/force/rec/start", json={"client": "A"}).status_code == 409          # already recording
+    time.sleep(1.2)
     c.post("/api/force/pplimits", json={"client": "A", "push": 14, "pull": 35})
-    new = c.get(f"/api/force/history?since={last}").json()["rows"]
-    assert any("push 14 N" in (x["event"] or "") for x in new)                 # the change is an event row
-    assert r["today"] in r["days"]
-    past = c.get(f"/api/force/history?day={r['today']}").json()["rows"]
-    assert len(past) >= 3
-    assert c.get(f"/api/force/history.csv?day={r['today']}").status_code == 200
-    assert c.get("/api/force/history.csv?day=../../x").status_code == 404     # no path tricks
+    time.sleep(1.2)
+    assert c.post("/api/force/rec/delete", json={"client": "A", "id": rid}).status_code == 409   # stop first
+    res = c.post("/api/force/rec/stop", json={"client": "A"}).json()["result"]
+    assert res["id"] == rid and res["rows"] >= 3
+    lst = c.get("/api/force/history").json()["recordings"]
+    assert [x["id"] for x in lst] == [rid] and not lst[0]["active"]
+    rows = c.get(f"/api/force/history?rec={rid}").json()["rows"]
+    events = [x["event"] for x in rows if x["event"]]
+    assert events[0] == "recording started" and events[-1] == "recording stopped"
+    assert any("push 14 N" in e for e in events)                                             # the change is in it
+    assert c.get(f"/api/force/history.csv?rec={rid}").status_code == 200
+    assert c.get("/api/force/history.csv?rec=../../x").status_code == 404                    # no path tricks
+    assert c.post("/api/force/rec/delete", json={"client": "A", "id": rid}).status_code == 200
+    assert c.get("/api/force/history").json()["recordings"] == []
+    assert c.post("/api/force/rec/delete", json={"client": "A", "id": "../limits"}).status_code == 409
