@@ -131,6 +131,7 @@ class RobotService:
         self.actions: deque = deque(maxlen=60)
         self._cams: dict[str, dict] = {c: {"jpg": None, "t": 0.0, "error": ""} for c in settings.cameras}
         self._running = True
+        self.model_looks = False   # the trained model is driving and fetches the images (model_pick.py)
         self.poses = PoseStore(poses_file(settings.mock))
         self.tries = TryLog(tries_file(settings.mock))
         self._busy_label_override: str | None = None   # the skill runner shows its current step here
@@ -207,7 +208,7 @@ class RobotService:
             t0 = time.time()
             if not self._connected:
                 c["error"] = "No connection"
-            else:
+            elif not self.model_looks:
                 try:
                     c["jpg"] = self.cell.image(cam)
                     c["t"] = time.time()

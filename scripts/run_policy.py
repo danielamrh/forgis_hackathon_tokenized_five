@@ -2,7 +2,7 @@
 
 On the GPU machine:   bash scripts/serve.sh <checkpoint>
 On the laptop, in a terminal of its own (GR00T's server has no password, so it only listens inside the tunnel):
-  ssh -N -L 5555:127.0.0.1:5555 <the GPU machine>
+  ssh -N -L 5555:127.0.0.1:5557 <the GPU machine>
 Then, first without moving anything:
   python scripts/run_policy.py --host <the cell> --task "pick up the SFP connector" --dry-run
   python scripts/run_policy.py --host <the cell> --task "pick up the SFP connector" --no-gripper
@@ -82,24 +82,45 @@ class Gr00t:
 
     def __init__(self, host, port, timeout_s=3.0):
         self.address, self.timeout_ms = f"tcp://{host}:{port}", int(timeout_s * 1000)
+        self.socket, self.jpeg = None, False
 
     def call(self, endpoint, data=None, timeout_ms=None):
-        with zmq.Context.instance().socket(zmq.REQ) as socket:  # a new one each time: a lost answer does no harm
-            socket.setsockopt(zmq.LINGER, 0)
-            socket.setsockopt(zmq.RCVTIMEO, timeout_ms or self.timeout_ms)
-            socket.connect(self.address)
-            request = {"endpoint": endpoint} | ({} if data is None else {"data": data})
-            socket.send(msgpack.packb(request, default=msgpack_numpy.encode))
-            try:
-                answer = msgpack.unpackb(socket.recv(), object_hook=msgpack_numpy.decode, raw=False)
-            except zmq.Again:
-                raise RuntimeError("the model doesn't answer: server running, tunnel open?") from None
+        if self.socket is None:  # kept open: connecting anew costs a quarter of a second through the tunnel
+            self.socket = zmq.Context.instance().socket(zmq.REQ)
+            self.socket.setsockopt(zmq.LINGER, 0)
+            self.socket.connect(self.address)
+        self.socket.setsockopt(zmq.RCVTIMEO, timeout_ms or self.timeout_ms)
+        request = {"endpoint": endpoint} | ({} if data is None else {"data": data})
+        try:
+            self.socket.send(msgpack.packb(request, default=msgpack_numpy.encode))
+            answer = msgpack.unpackb(self.socket.recv(), object_hook=msgpack_numpy.decode, raw=False)
+        except zmq.ZMQError:
+            self.close()  # a late answer must never be taken for the next one
+            raise RuntimeError("the model doesn't answer: server running, tunnel open?") from None
         if isinstance(answer, dict) and "error" in answer:
             raise RuntimeError(f"the model's server: {answer['error']}")
         return answer
 
+    def close(self):
+        if self.socket is not None:
+            self.socket.close()
+            self.socket = None
+
+    def packed(self, image):
+        """One image (RGB) as the server takes it: a JPEG for scripts/jpeg_relay.py, else the raw array."""
+        if not self.jpeg:
+            return image[None, None]
+        done, data = cv2.imencode(".jpg", cv2.cvtColor(image, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        return {"jpeg": data.tobytes()}
+
     def cameras(self):
         """The cameras the model was trained with; refuses a model that isn't for this arm."""
+        try:
+            self.jpeg = bool(self.call("takes_jpeg").get("takes_jpeg"))
+        except RuntimeError as error:
+            if "doesn't answer" in str(error):
+                raise
+            print("the server takes raw images only: slow. Start it with scripts/serve.sh, tunnel to port 5557")
         config = self.call("get_modality_config")
         config = {name: part.get("as_json", part) for name, part in config.items()}
         config = {name: json.loads(part) if isinstance(part, str) else part for name, part in config.items()}
@@ -113,7 +134,7 @@ class Gr00t:
     def __call__(self, seen, task, timeout_ms=None):
         """The next 16 joint targets (rad) and the gripper's (0 open .. 1 close), STEP_S apart."""
         observation = {
-            "video": {name: image[None, None] for name, image in seen["images"].items()},
+            "video": {name: self.packed(image) for name, image in seen["images"].items()},
             "state": {
                 "arm": np.array(seen["joints"], np.float32)[None, None],
                 "gripper": np.array([[[seen["width"]]]], np.float32),

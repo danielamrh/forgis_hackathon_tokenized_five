@@ -58,6 +58,7 @@ class Gr00tModel:
         except Exception as e:  # noqa: BLE001
             raise ModelUnavailable(str(e))
         self.pool = ThreadPoolExecutor(len(self.cameras) + 1)
+        robot.model_looks = True   # the UI stops fetching images itself: the Wi-Fi is for the model now
 
     def fingertip_height(self, joints) -> float:
         return float(self.rp.fingertips(joints)[2])
@@ -80,7 +81,9 @@ class Gr00tModel:
         return time.monotonic() - at, list(joints), [list(map(float, t)) for t in targets], list(map(float, closing))
 
     def close(self):
+        self.robot.model_looks = False
         self.pool.shutdown(wait=False)
+        self.client.close()
 
 
 STEP_S = 1 / 15        # between two targets: the recordings' frame interval
