@@ -24,13 +24,14 @@ from __future__ import annotations
 import math
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from cell_api import CellError
 
 from . import grip, model_pick
 from .force_guard import ForceGuard
-from .tap_search import TapSearch
+from .tap_search import TapSearch, pads
 
 STEPS = ["locate", "grasp", "extract", "transfer", "align", "insert", "verify"]
 
@@ -52,7 +53,8 @@ class SkillParams:
             self.max_attempts = {"insert": 6, "grasp": 2}
 
     model_tries: int = 2               # pick-up by the model: after this many failed tries the taught grip is used
-    lift_mm: float = 40.0              # transfer: first straight up to this height over the port's approach pose
+    travel_z: float = 0.28             # m, the way across: over the network card and the cable plugged into it
+    let_go_mm: float = 40.0            # after opening: this far back along the gripper, off the cable
 
 
 class Cancelled(Exception):
@@ -137,6 +139,30 @@ class SkillContext:
             raise ForceLimit(ForceGuard.text(trip))
         return res
 
+    @contextmanager
+    def by_touch(self):
+        """For long or turning moves: the sensors in the fingertips stop the arm. The motor estimate shifts by up to 100 N
+        with the arm's pose, so it only counts above the limit "carry". No fingertip data: the step's own limit."""
+        guard, tips = self.robot.guard, self.robot.fingertip
+        rest, step = tips.shear(), guard.step
+        if rest is None:
+            self.event("no fingertip data: only the motor estimate watches this move", "recovery")
+            yield
+            return
+
+        def touch():
+            now = tips.shear()
+            return 999.0 if now is None else pads([a - b for a, b in zip(now, rest)])
+        guard.touch, guard.touch_limit = touch, guard.limit("fingertip carry")
+        guard.begin("carry", new_path=False)
+        try:
+            yield
+            if touch() < 3.0:
+                guard.tare()       # the estimate's offset is another one here
+        finally:
+            guard.touch = None
+            guard.step = step
+
     def zero_force(self):
         """Only in free air. A large change is shown: it is tool rotation, or a cable that is already pulling."""
         self.robot.guard.sample(self.cell.state())  # fresh: an old value may still contain the last contact
@@ -194,6 +220,74 @@ class SkillContext:
         self.runner.event(text, kind)
 
 
+# ====================================================================== the way across
+TURN_MAX_DEG, SINK_MAX_M = 110.0, 0.05
+_arm = None
+
+
+def arm():
+    """The arm's model. Good to 2.5 mm: for the way, every end position is the cell's own pose."""
+    global _arm
+    if _arm is None:
+        from .kinematics import UF850
+        _arm = UF850()
+    return _arm
+
+
+def _slide(joints, x, y, z):
+    """Joints after a straight move without turning, in small steps as the arm goes: never another arm posture."""
+    begin = arm().fk_pose(joints)
+    goal = list(begin)
+    for k in range(1, 17):
+        goal[:3] = [b + (g - b) * k / 16 for b, g in zip(begin, (x, y, z))]
+        joints, off = arm().ik(goal, joints)
+        if off > 0.001:
+            raise StepFailed(f"the arm can't get to X {x * 1000:.0f} Y {y * 1000:.0f} Z {z * 1000:.0f} mm that way", False)
+    return joints
+
+
+def travel(ctx: SkillContext, joints, tcp):
+    """Straight up, across without turning, turn on the spot, straight down. Planned completely before anything moves."""
+    here = ctx.tcp()
+    q = list(ctx.cell.state()["position"])
+    height = max(ctx.p.travel_z, here[2], tcp[2])
+    x, y = arm().fk_pose(joints)[:2]
+    start = arm().fk_pose(q)
+    across = _slide(_slide(q, start[0], start[1], height), x, y, height)
+    over = _slide(list(joints), x, y, height)
+    turn = max(abs(a - b) for a, b in zip(across, over))
+    lowest = min(arm().fk_pose([a + (b - a) * k / 20 for a, b in zip(across, over)])[2] for k in range(21))
+    if math.degrees(turn) > TURN_MAX_DEG or lowest < height - SINK_MAX_M:
+        raise StepFailed(f"the turn is too large ({math.degrees(turn):.0f}°, down to Z {lowest * 1000:.0f} mm): "
+                         "go closer by hand", recoverable=False)
+    ctx.event(f"up to Z {height * 1000:.0f} mm, across, turn {math.degrees(turn):.0f}°, down to Z {tcp[2] * 1000:.0f} mm")
+    with ctx.by_touch():
+        ctx.move_l([here[0], here[1], height, *here[3:7]])
+        ctx.move_l([tcp[0], tcp[1], height, *here[3:7]])
+        ctx.go_joints(over)
+        ctx.move_l(list(tcp))
+
+
+def pickup_pose(ctx: SkillContext, end: str) -> tuple[list[float], list[float]]:
+    """Joints and tool pose where the pick-up starts: the model's own start pose, or approach_start_X."""
+    if ctx.robot.pick_with_model.get(end) and not ctx.robot.s.mock:
+        joints = ctx.robot.pickup_config[end]["start_joints"]
+        return joints, arm().fk_pose(joints)
+    p = ctx.pose(f"approach_start_{end}")
+    return p["joints"], p["tcp_pose"]
+
+
+def step_to_start(ctx: SkillContext, end: str):
+    """From anywhere to above the holder. Next to the holder already: nothing, the grasp goes there itself."""
+    joints, tcp = pickup_pose(ctx, end)
+    if math.dist(tcp[:3], ctx.tcp()[:3]) < 0.12:
+        return
+    width = ctx.cell.gripper_state().get("width") or 0.0
+    if 0.002 < width < 0.03:
+        raise StepFailed(f"the gripper holds something ({width * 1000:.0f} mm): open it first", recoverable=False)
+    travel(ctx, joints, tcp)
+
+
 # ====================================================================== baseline steps
 def step_locate(ctx: SkillContext, end: str):
     names = [f"approach_start_{end}", f"start_{end}", f"approach_port_{end}", f"port_{end}"]
@@ -235,6 +329,12 @@ def model_grasp(ctx: SkillContext, end: str, cfg: dict, server: str):
         model_pick.drive_to_plug(ctx, model, drive_floor, StepFailed)
     finally:
         model.close()
+    if cfg.get("straight_down") and not ctx.robot.s.mock:  # there the model drifts sideways: back over the taught grip
+        here, taught = ctx.tcp(), ctx.pose(f"start_{end}")["tcp_pose"]
+        off = math.dist(here[:2], taught[:2]) * 1000
+        if 1 < off <= 15:
+            ctx.event(f"the model drifted {off:.0f} mm sideways: back over the plug")
+            ctx.move_l([*taught[:2], *here[2:]], ctx.p.approach_speed / 3)
     mm, _ = grip.raw_offset(ctx.pose(f"start_{end}")["tcp_pose"], ctx.tcp())
     if mm > cfg["max_offset_mm"]:
         raise StepFailed(f"the model wants to close {mm:.0f} mm away from the plug")
@@ -244,6 +344,7 @@ def model_grasp(ctx: SkillContext, end: str, cfg: dict, server: str):
 
 def step_grasp(ctx: SkillContext, end: str):
     cfg = ctx.robot.pickup_config
+    step_to_start(ctx, end)
     if ctx.robot.pick_with_model.get(end):
         if ctx.attempt <= ctx.p.model_tries:
             try:
@@ -274,18 +375,24 @@ def step_extract(ctx: SkillContext, end: str):
 
 
 def step_transfer(ctx: SkillContext, end: str):
-    """Straight up, across, down to the approach pose. Optional: a taught pose via_X on the way, to lead the cable."""
-    over = ctx.pose(f"approach_port_{end}")["tcp_pose"][2] + ctx.p.lift_mm / 1000.0
-    here = ctx.tcp()
-    if here[2] < over:
-        ctx.rel_z(over - here[2])
-    if ctx.robot.poses.get(f"via_{end}"):
-        ctx.go(f"via_{end}")
-    ctx.go(f"approach_port_{end}")
+    """Straight up, across, turn over the port, straight down to the approach pose (or via_X, see free_pose)."""
+    goal = ctx.pose(free_pose(ctx, end))
+    travel(ctx, goal["joints"], goal["tcp_pose"])
+
+
+def free_pose(ctx: SkillContext, end: str) -> str:
+    """Where the insertion starts: approach_port_X, or via_X when the plug already is in the opening at approach_port_X
+    (it lies nearer to the port than 4 mm before entry_X). The tap search must start outside."""
+    poses = ctx.robot.poses
+    if poses.get(f"entry_{end}") and poses.get(f"via_{end}"):
+        port, entry, approach = (ctx.pose(f"{n}_{end}")["tcp_pose"][:3] for n in ("port", "entry", "approach_port"))
+        if math.dist(approach, port) < math.dist(entry, port) + 0.004:
+            return f"via_{end}"
+    return f"approach_port_{end}"
 
 
 def step_align(ctx: SkillContext, end: str):
-    ctx.move_l(ctx.plug_pose(f"approach_port_{end}", end))
+    ctx.move_l(ctx.plug_pose(free_pose(ctx, end), end))
     shift = ctx.robot.grips.get(end)
     ctx.event(f"corrected for the grip: {grip.describe(shift)}" if shift else
               "grip unknown (plug not picked up by this UI): taught pose, not corrected")  # TODO: wrist-cam servoing (PDF step 5)
@@ -343,14 +450,15 @@ def step_insert(ctx: SkillContext, end: str):
     With a taught entry_X pose the tap search (tap_search.py) is used instead. Without it:
     retry k shifts both poses perpendicular to the axis along a square spiral (spiral search, PDF step 6).
     """
-    approach = ctx.plug_pose(f"approach_port_{end}", end)
+    ctx.runner.latched.pop(end, None)
+    approach = ctx.plug_pose(free_pose(ctx, end), end)
     target = ctx.plug_pose(f"port_{end}", end)
     if ctx.robot.poses.get(f"entry_{end}"):
         entry = ctx.plug_pose(f"entry_{end}", end)
         if math.dist(entry[:3], target[:3]) < 0.004:
             raise StepFailed(f"entry_{end} and port_{end} are less than 4 mm apart: teach them again", False)
         ctx.move_l(approach)
-        TapSearch(ctx, entry, target, perpendicular_axes(entry, target), ForceLimit).run()
+        ctx.runner.latched[end] = TapSearch(ctx, entry, target, perpendicular_axes(entry, target), ForceLimit).run()
         return
     off = perpendicular_offset(approach, target, ctx.spiral, ctx.p.spiral_step_mm)
     for p in (approach, target):
@@ -377,13 +485,30 @@ def step_insert(ctx: SkillContext, end: str):
 
 
 def step_verify(ctx: SkillContext, end: str):
-    # TODO: force signature + tug on the boot (PDF step 7). Baseline: release and retreat.
+    latched = ctx.runner.latched.get(end)   # the tug test ran at the end of the insertion, with the plug still gripped
     ctx.gripper_open()
-    ctx.rel_z(ctx.p.backoff_mm / 1000.0 * 2)
-    ctx.event("seated: position check only (tug test not implemented yet)")
+    time.sleep(0.3)
+    here = ctx.tcp()
+    back = grip.rotate(here[3:7], [0.0, 0.0, -ctx.p.let_go_mm / 1000.0])
+    with ctx.by_touch():     # back along the gripper: the cable comes out between the open fingers
+        ctx.move_l([*(a + b for a, b in zip(here[:3], back)), *here[3:7]])
+    if latched:
+        ctx.event("seated: tug test passed", "success")
+    else:
+        ctx.event("seated by position only, " + ("NO latch felt in the tug test" if latched is False else "no tug test")
+                  + ": check by hand", "recovery")
 
 
-STEP_FUNCS = {"locate": step_locate, "grasp": step_grasp, "extract": step_extract, "transfer": step_transfer,
+def step_leave(ctx: SkillContext, end: str):
+    """Straight up to the height of the way across."""
+    here = ctx.tcp()
+    if here[2] < ctx.p.travel_z:
+        with ctx.by_touch():
+            ctx.move_l([*here[:2], ctx.p.travel_z, *here[3:7]])
+
+
+STEP_FUNCS = {"to_start": step_to_start, "leave": step_leave,
+              "locate": step_locate, "grasp": step_grasp, "extract": step_extract, "transfer": step_transfer,
               "align": step_align, "insert": step_insert, "verify": step_verify}
 
 
@@ -401,6 +526,7 @@ class SkillRunner:
         self.peak = 0.0
         self.t0 = 0.0
         self.recoveries = 0
+        self.latched: dict = {}        # end -> result of the last tug test (tap_search.py)
 
     def event(self, text: str, kind: str = "info"):
         # the latest reason is also shown on the step's line in the program trace
@@ -439,11 +565,12 @@ class SkillRunner:
     def _item(end: str, step: str) -> dict:
         return {"end": end, "step": step, "state": "pending", "attempt": 0, "note": "", "note_kind": "", "recovery": ""}
 
-    def run(self, who: str, kind: str, end: str | None = None, step: str | None = None) -> str:
-        """Blocking; called on the robot's motion worker (busy is held for the whole run)."""
+    def run(self, who: str, kind: str, end: str | None = None, step: str | None = None, plan=None) -> str:
+        """Blocking; called on the robot's motion worker (busy is held for the whole run).
+        kind "mission": plan = [(end, step), ...] for the orchestrator, step = its name."""
         self.cancel.clear()
-        self.plan = self.make_plan(kind, end, step)
-        self.name = {"full": "Full run (A then B)", "end": f"End {end}: all steps"}.get(kind, f"{step} {end}")
+        self.plan = [self._item(*p) for p in plan] if plan else self.make_plan(kind, end, step)
+        self.name = step if plan else {"full": "Full run (A then B)", "end": f"End {end}: all steps"}.get(kind, f"{step} {end}")
         self.events = []
         self.result = None
         self.peak = 0.0

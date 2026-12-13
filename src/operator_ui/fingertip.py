@@ -157,6 +157,15 @@ class FingertipFT:
             z = self.zero or {}
             return sum(self._axial(s, self.latest[s], z.get(s)) for s in ("left", "right"))
 
+    def shear(self) -> list[float] | None:
+        """Raw x and y of both pads, N: [left x, left y, right x, right y]. None without fresh values. Compare two of
+        them (tap_search.py): the change shows a push in ANY direction along the pads, without axis or sign."""
+        now = time.time()
+        with self._lock:
+            if any(self.latest[s] is None or now - self.t_rx[s] > 0.5 for s in ("left", "right")):
+                return None
+            return [*self.latest["left"][:2], *self.latest["right"][:2]]
+
     def grip(self) -> float | None:
         """Squeeze force, N: |Fz| relative to the pads' value with the gripper open and empty (their offset)."""
         with self._lock:

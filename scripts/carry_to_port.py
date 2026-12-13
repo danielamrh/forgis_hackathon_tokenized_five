@@ -21,8 +21,8 @@ from line_up_port import joints_for, tool
 from run_policy import Guard, Touch
 
 POSES = Path(__file__).resolve().parents[1] / "configs" / "poses.yaml"
-# m: height of the way across (A: over the network card), and where it stops above the plugged-in pose
-WAY = {"A": {"across": 0.28, "above": 0.065}, "B": {"across": 0.14, "above": 0.034}}
+# m: height of the way across (over the network card and what is plugged into it), and where it stops above the plugged-in pose
+WAY = {"A": {"across": 0.28, "above": 0.065}, "B": {"across": 0.22, "above": 0.034}}
 TURN = "turn on the spot"
 UP_SPEED, TURN_SPEED, MOTOR_N = 0.03, 0.1, 150.0  # m/s, rad/s, N
 

@@ -196,6 +196,11 @@ class FakeCell:
                         h["freed"] = True  # a wiggle gets it past the detent
                     if pose[2] < h["detent_z"] and not h.get("freed"):
                         pose[2], self.contact_n = h["detent_z"], 45.0
+                if "latch_z" in h:
+                    if pose[2] < h["latch_z"] + 0.0005:
+                        h["latched"] = True
+                    if h.get("latched") and pose[2] > h["latch_z"]:
+                        self.contact_n = -8.0 * 1000 * (pose[2] - h["latch_z"])  # the latch pulls back
                 return pose
             d_xy = math.dist(pose[:2], (h["x"], h["y"]))
             if d_xy < 0.015 and d_xy > h["tol"] and pose[2] < h["surface_z"]:
@@ -485,6 +490,6 @@ def seed_demo(cell: "FakeCell", poses, by: str = "mock") -> list[str]:
     poses.save("entry_B", cell._joints_from_tcp(b), b, by)
     cell.holes = [
         {"x": 0.40 + 0.0006, "y": -0.10, "surface_z": 0.130, "tol": 0.00035},
-        {"x": 0.40 + 0.0006, "y": 0.0006, "surface_z": 0.130, "tol": 0.00035, "detent_z": 0.1225},
+        {"x": 0.40 + 0.0006, "y": 0.0006, "surface_z": 0.130, "tol": 0.00035, "detent_z": 0.1225, "latch_z": 0.120},
     ]
     return [*layout, "entry_B"]

@@ -305,7 +305,7 @@ def test_stop_aborts_skill_without_retry(env):
 
 
 def test_protective_stop_during_insert_is_recovered(env):
-    c, cell, _ = env
+    c, cell, app = env
     seeded(c, cell, scale=0.3)
     c.post("/api/skills/run", json={"client": "A", "kind": "step", "end": "B", "step": "insert"})
     wait(lambda: (status(c)["skill"]["current"] or {}).get("step") == "insert")
@@ -314,7 +314,7 @@ def test_protective_stop_during_insert_is_recovered(env):
     wait(lambda: not status(c)["busy"], 30)
     s = status(c)
     assert s["skill"]["result"] == "success", s["skill"]["events"]
-    assert any("protective stop" in e["text"] for e in s["skill"]["events"])
+    assert any("protective stop" in a["action"] for a in app.state.robot.actions)
     assert s["tries_recent"][0]["recoveries"] == "1"
 
 

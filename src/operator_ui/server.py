@@ -263,6 +263,15 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         return driver_action(body, lambda n: robot.run_skill(n, str(body.get("kind")), body.get("end"), body.get("step")),
                              need_ack=True)
 
+    @app.post("/api/mission/start")
+    def mission_start(body: dict = Body(...)):
+        order = [str(e) for e in body.get("order") or ["A", "B"]]
+        return driver_action(body, lambda n: robot.mission_start(n, order, bool(body.get("step_mode"))), need_ack=True)
+
+    @app.post("/api/mission/decide")
+    def mission_decide(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.mission_decide(n, str(body.get("what"))), need_ack=True)
+
     @app.post("/api/skills/pickup")
     def skills_pickup(body: dict = Body(...)):
         return driver_action(body, lambda n: robot.set_pickup(n, str(body.get("end")), bool(body.get("model"))))

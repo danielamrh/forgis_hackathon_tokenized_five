@@ -30,6 +30,7 @@ from . import model_pick
 from .geometry import jog_pose, quat_to_rpy_deg
 from .poses import PoseStore
 from .skills import STEPS as SKILL_STEPS
+from .orchestrator import Mission
 from .skills import SkillRunner
 from .tries import STEPS, TryLog
 
@@ -137,6 +138,7 @@ class RobotService:
         self._busy_label_override: str | None = None   # the skill runner shows its current step here
         self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip)
         self.skills = SkillRunner(self)
+        self.mission = Mission(self)
         self.pickup_config = model_pick.load_config()
         self.pick_with_model = {"A": False, "B": False}   # who picks the plug up: the trained model or the taught pose
         self.grips: dict[str, list[float]] = {}           # end -> how the plug is held now (grip.py)
@@ -297,6 +299,7 @@ class RobotService:
             "tries_recent": self.tries.recent(12),
             "steps": STEPS,
             "skill": self.skills.status(),
+            "mission": self.mission.status(),
             "pick_with_model": dict(self.pick_with_model),
             "record": self._record_summary(),
             "jog": {"on": self.jog_on, "device": self._jog.get("device"), "why": self._jog.get("why"),
@@ -451,7 +454,8 @@ class RobotService:
         self.log(who, f"force limit {step}", f"{newton:.0f} N")
         return float(newton)
 
-    def _submit(self, who: str, label: str, fn, motion: bool = True, step: str | None = "default") -> None:
+    def _submit(self, who: str, label: str, fn, motion: bool = True, step: str | None = "default",
+                over: threading.Event | None = None) -> None:
         """Run fn on the single motion worker. Returns at once; result/error land in status."""
         self._deny_if_read_only()  # the real guard: nothing reaches the cell in monitor mode
         with self._busy_lock:
@@ -478,6 +482,8 @@ class RobotService:
                 self.log(who, label, "error", f"{type(e).__name__}: {e}")
             finally:
                 self._busy = None
+                if over:
+                    over.set()
 
         self._worker.submit(run)
 
@@ -492,6 +498,7 @@ class RobotService:
     # ------------------------------------------------------------------ actions
     def stop(self, who: str) -> str:
         """Never refused, never queued. Stops the arm, a running skill and teleop."""
+        self.mission.stop()
         if self.skills.running:
             self.skills.cancel.set()
         if self.jog_on:
@@ -668,7 +675,42 @@ class RobotService:
         self.pick_with_model[end] = bool(model)
         self.log(who, f"pick-up {end}", "by the model" if model else "taught grip")
 
+    def run_steps(self, who: str, label: str, plan: list) -> dict:
+        """For the mission: returns at once. "over" is set when the arm is free again, "error" says why it failed."""
+        self._guard_motion()
+        job = {"over": threading.Event(), "error": ""}
+
+        def work():
+            if self.mission.stopped.is_set():     # STOP between the steps
+                raise CellError("stopped by the operator")
+            try:
+                return self.skills.run(who, "mission", step=label, plan=plan)
+            except Exception as e:
+                job["error"] = str(e) or type(e).__name__
+                raise
+        self._submit(who, label, work, step=None, over=job["over"])
+        return job
+
+    def mission_start(self, who: str, order: list, step_mode: bool) -> None:
+        if self.mission.running:
+            raise Refused("The mission is running already.")
+        if order not in (["A", "B"], ["A"], ["B"]):
+            raise Refused("Choose A then B, only A, or only B.")
+        missing = self.mission.missing(order)
+        if missing:
+            raise Refused("Teach these poses first: " + ", ".join(missing))
+        self._deny_if_read_only()
+        self._guard_motion()
+        self.mission.start(who, order, step_mode)
+
+    def mission_decide(self, who: str, what: str) -> None:
+        if not self.mission.decide(what):
+            raise Refused("The mission does not wait for that now.")
+        self.log(who, f"mission: {what}", "ok")
+
     def run_skill(self, who: str, kind: str, end: str | None = None, step: str | None = None) -> None:
+        if self.mission.running and kind != "step":
+            raise Refused("The mission is running: end it first.")
         if kind not in ("full", "end", "step"):
             raise Refused(f"Unknown run type {kind}.")
         if kind != "full" and end not in ("A", "B"):

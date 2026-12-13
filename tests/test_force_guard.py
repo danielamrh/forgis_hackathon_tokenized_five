@@ -62,7 +62,7 @@ def test_stuck_cable_in_transfer_stops_backs_off_and_asks_a_person(env):
     assert "transfer A: force limit" in s["last_error"]["text"]
     assert any("person must check" in e["text"] for e in s["skill"]["events"])
     t = s["force_guard"]["last_trip"]
-    assert t["step"] == "transfer" and t["stopped"] and t["contact_n"] > 40
+    assert t["step"] == "carry" and t["stopped"] and t["sensor"] == "fingertips" and 20 < t["contact_n"] < 40
     assert s["force_guard"]["contact_n"] < t["contact_n"] - 15            # the pull was released
 
 
@@ -137,3 +137,27 @@ def test_no_auto_zero_while_the_fingertips_feel_a_pull(env):
     wait(lambda: guard(c)["trips"] >= 1)
     wait(lambda: not status(c)["busy"])
     assert not any(a["action"] == "force zero (auto)" for a in status(c)["actions"])
+
+
+def test_the_fingertip_limit_stops_the_arm_and_lets_it_back_out():
+    from src.operator_ui.force_guard import ForceGuard
+    stops, tip = [], [0.0]
+    g = ForceGuard({"default": 30.0}, lambda: {}, lambda st: [0.0, 0.0, 0.0], lambda: stops.append(1), lambda t: None)
+    g.shutdown()
+    g.touch, g.touch_limit = (lambda: tip[0]), 30.0
+    g.begin("default")
+    tip[0] = 35.0
+    g.sample({})
+    assert not stops                                        # one reading is not enough
+    g.sample({})
+    assert stops and g.take_trip()["sensor"] == "fingertips"
+    g.begin("default")                                      # starts pressed: may back out, but not press harder
+    g.sample({}); g.sample({})
+    assert len(stops) == 1
+    tip[0] = 45.0
+    g.sample({}); g.sample({})
+    assert len(stops) == 2
+    g.take_trip()
+    tip[0] = 999.0                                          # sensors silent from the start: never allowed to move on
+    g.begin("default"); g.sample({}); g.sample({})
+    assert len(stops) == 3

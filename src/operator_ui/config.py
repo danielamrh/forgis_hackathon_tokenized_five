@@ -63,6 +63,10 @@ class Limits:
         "verify": 40.0,
         # tap search (tap_search.py). "tap" and "push" are measured at standstill, "move" while moving (noisy)
         "insert tap": 15.0, "insert push": 40.0, "insert move": 60.0,
+        # the same three, measured by the sensors in the fingertips: used instead of "tap" and "push" when they answer
+        "fingertip tap": 5.0, "fingertip push": 25.0, "fingertip move": 30.0,
+        # the way across (skills.py travel): the fingertips stop the arm, the estimate only when it is far off
+        "carry": 150.0, "fingertip carry": 20.0,
         # the trained model drives (model_pick.py): the estimate alone peaked at 65 N (A) and 105 N (B) in the recordings
         "model A": 80.0, "model B": 120.0})
 

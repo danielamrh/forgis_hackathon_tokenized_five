@@ -242,6 +242,8 @@ function renderCell() {
 const FORCE_WORD = { green: "OK", yellow: "Careful", red: "Over the limit", none: "No force data" };
 const FORCE_STEP = { default: "jog / gripper", transfer: "transfer / go to pose",
                      "insert tap": "insert: tap (standing still)", "insert push": "insert: push (standing still)", "insert move": "insert: while moving",
+                     "fingertip tap": "insert: tap, fingertips", "fingertip push": "insert: push, fingertips", "fingertip move": "insert: while moving, fingertips",
+                     "carry": "way across", "fingertip carry": "way across, fingertips",
                      "model A": "trained model drives, end A", "model B": "trained model drives, end B" };
 function renderForce() {
   const g = S.force_guard;
@@ -403,7 +405,7 @@ const STEP_CALL = { locate: (e) => `locate(board, end_${e})`, grasp: (e) => `gra
 const STEP_BADGE = {
   locate: { cls: "vision", text: "taught poses · vision next", tip: "Uses the taught poses. ArUco + rail constraint is planned." },
   align: { cls: "vision", text: "taught pose · servoing next", tip: "No wrist-camera servoing yet: goes to the taught approach pose." },
-  verify: { cls: "partial", text: "release + retreat · tug manual", tip: "Opens and retreats. The automatic force tug test is not built yet." },
+  verify: { cls: "partial", text: "release + retreat", tip: "Opens and goes back along the gripper. The tug test runs at the end of insert (needs entry_X and fingertip data)." },
   extract: { cls: "partial", text: "along taught axis · no latch", tip: "Pulls straight back to the approach pose (teach it on the tilted holder's axis). No latch handling yet." },
 };
 const MARK = { pending: " ", active: "▶", done: "✓", failed: "✗", skipped: "–" };
@@ -468,7 +470,19 @@ function currentText(sk) {
   return { big: "Ready to run", sub: "Press Start to run the full task." };
 }
 
+const MS_LABEL = { continue: "Continue", retry: "Retry", skip_to_insert: "Plug is in the gripper: skip to port", abort: "Abort" };
+function renderMission() {
+  const m = S.mission || {};
+  $("ms-state").textContent = m.running ? `running · ${m.elapsed_s} s` : m.result ? `${m.result} · ${m.elapsed_s} s` : "";
+  $("ms-wait").textContent = m.waiting || "";
+  $("ms-wait").classList.toggle("hidden", !m.waiting);
+  setHtml($("ms-choices"), (m.choices || []).map((c) => `<button class="btn ${c === "abort" ? "ghost" : "primary"}" data-ms="${c}">${MS_LABEL[c]}</button>`).join(""));
+  setHtml($("ms-steps"), traceHtml((m.steps || []).map((s) => ({ ...s, step: s.title, end: s.end, attempt: 0, note: "", recovery: "" }))));
+  setDisabled([$("ms-start")], m.running ? "The mission is running." : motionBlock());
+}
+
 function renderSkills() {
+  renderMission();
   const sk = S.skill || {};
   const steps = ["locate", "grasp", "extract", "transfer", "align", "insert", "verify"];
   const btns = steps.map((st, i) => `<button class="btn sk-step" data-step="${st}">${i + 1}. ${st}</button>`).join("");
@@ -914,6 +928,14 @@ async function runSkill(kind, step) {
     [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Start", value: true, cls: "primary" }]);
   if (yes) await api("/api/skills/run", { kind, end: skEnd, step });
 }
+$("ms-start").onclick = async () => {
+  const order = $("ms-order").value.split(","), step_mode = $("ms-step").checked;
+  const yes = await modal("Start the mission?",
+    `<p>Cable ${order.join(", then cable ")}: grip, pull out, carry, insert, let go. ${step_mode ? "Waits after every step." : "<b>Runs through without asking.</b>"}</p><p>The arm rises to 28 cm and turns there: <b>area around it clear, cable loose, person at the e-stop?</b></p>`,
+    [{ label: "Cancel", value: false, cls: "ghost" }, { label: "Start", value: true, cls: "primary" }]);
+  if (yes) await api("/api/mission/start", { order, step_mode });
+};
+$("ms-choices").addEventListener("click", (e) => { const b = e.target.closest("[data-ms]"); if (b) api("/api/mission/decide", { what: b.dataset.ms }); });
 $("sk-steps").addEventListener("click", (e) => { const b = e.target.closest(".sk-step"); if (b && !b.disabled) runSkill("step", b.dataset.step); });
 $("sk-end-all").onclick = () => runSkill("end");
 $("sk-full").onclick = () => runSkill("full");

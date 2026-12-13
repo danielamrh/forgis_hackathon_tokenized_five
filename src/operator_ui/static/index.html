@@ -299,6 +299,17 @@
   </section>
   <section class="side">
     <div class="panel">
+      <h3>Mission <span class="muted" id="ms-state"></span></h3>
+      <div class="row">
+        <select id="ms-order"><option value="A,B">Cable A, then cable B</option><option value="A">Only cable A</option><option value="B">Only cable B</option></select>
+        <label><input type="checkbox" id="ms-step" checked> stop after every step</label>
+        <button class="btn big primary" id="ms-start">▶ Start mission</button>
+      </div>
+      <div class="big-step" id="ms-wait"></div>
+      <div class="row" id="ms-choices"></div>
+      <div class="trace" id="ms-steps"></div>
+    </div>
+    <div class="panel">
       <h3>Run <span class="muted">baseline skills on taught poses</span></h3>
       <div class="row">
         <span class="seg-label">Cable end</span>

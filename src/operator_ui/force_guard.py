@@ -45,6 +45,9 @@ class ForceGuard:
         self.trip: dict | None = None       # waiting to be handled by whoever runs the motion
         self.last_trip: dict | None = None  # for the display
         self.trips = 0
+        self.touch = None                   # () -> N at the fingertips: a second, measured limit (tap_search.py)
+        self.touch_limit = 30.0
+        self._start_touch, self._touched = 0.0, 0
         self._start_contact = 0.0
         self.peak = 0.0                     # highest contact of the current motion or step
         self._over: list[float] = []
@@ -85,6 +88,14 @@ class ForceGuard:
             pose = st.get("tcp_pose")
             if pose and (not self._path or math.dist(pose[:3], self._path[-1][:3]) > 0.0002):
                 self._path.append(list(pose))
+            tip = self.touch() if self.touch else 0.0
+            if tip > max(self.touch_limit, self._start_touch + ESCAPE_MARGIN_N if self._start_touch > self.touch_limit else 0.0):
+                self._touched += 1
+                if self._touched >= 2:
+                    self.fire(tip, self.touch_limit, "fingertips")
+                    return
+            else:
+                self._touched = 0
             limit = self.limit()
             backing_out = self._start_contact > limit and self.contact <= self._start_contact + ESCAPE_MARGIN_N
             if self.contact <= limit or backing_out:
@@ -95,15 +106,15 @@ class ForceGuard:
             if len(self._over) >= TRIP_SAMPLES and now - self._over[0] >= TRIP_S:
                 self.fire()
 
-    def fire(self, contact: float | None = None) -> None:
+    def fire(self, contact: float | None = None, limit: float | None = None, sensor: str = "estimate") -> None:
         """Stop the arm now and remember why. Also used by a skill that measured the force itself."""
         with self._lock:
             if self.trip:
                 return
-            limit = self.limit()
+            limit = limit or self.limit()
             self.contact = self.contact if contact is None else contact
             self.trips += 1
-            self.trip = {"contact_n": round(self.contact or 0.0, 1), "limit_n": limit, "step": self.step,
+            self.trip = {"contact_n": round(self.contact or 0.0, 1), "limit_n": limit, "step": self.step, "sensor": sensor,
                          "time": time.time(), "stopped": False}
             self.last_trip = self.trip
             for _ in range(3):
@@ -141,6 +152,9 @@ class ForceGuard:
             self.trip = None
             self._over = []
             self._start_contact = self.contact or 0.0
+            self._start_touch, self._touched = self.touch() if self.touch else 0.0, 0
+            if self._start_touch > MAX_LIMIT_N:     # no real value: the fingertips don't answer
+                self._start_touch = 0.0
             self.peak = self._start_contact
             if new_path:
                 self._path = []

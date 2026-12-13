@@ -12,8 +12,13 @@ only measures while it STANDS STILL:
   5. touched something in the first few mm -> it was no real entry: the plug sits higher in the gripper than
      when entry_X was taught. Tap that much deeper from now on and go on searching
 
+With the sensors in the fingertips (RG2-FT) the force is MEASURED there: the change of the force along the pads, in any
+direction, so a wrong sign or axis can't hide a contact. They also stop the arm during a move ("fingertip move"); the
+motor estimate stays on as a second, coarse limit. At the end comes a tug test: pull back a little with the gripper
+closed, a latched plug holds against it. Without fingertip data: the motor estimate as before, and no tug test.
+
 Directions follow the line entry_X -> port_X, so it works for the vertical SC port and for a tilted one.
-Every measured force goes to the event list: use it to tune the limits "tap" and "push" (configs/limits.json).
+Every measured force goes to the event list: use it to tune the limits "insert ..." and "fingertip ..." (configs/limits.json).
 """
 
 from __future__ import annotations
@@ -36,6 +41,14 @@ class TapParams:
     max_wiggles: int = 3
     settle_s: float = 0.25       # wait after a stop, then average the force
     samples: int = 8
+    tug_mm: float = 0.8          # tug test: this far back after the push has gone
+    tug_relax_mm: float = 3.0    # at most this far back until the push has gone
+    tug_n: float = 2.0           # this much resistance: the plug is latched
+
+
+def pads(change: list[float]) -> float:
+    """Force along the two pads, N, whatever its direction: [left x, left y, right x, right y] -> sum of both."""
+    return math.hypot(*change[:2]) + math.hypot(*change[2:])
 
 
 def ring_points(pitch: float, radius: float) -> list[tuple[float, float]]:
@@ -56,6 +69,17 @@ class TapSearch:
         self.ForceLimit = force_limit_error            # the force guard stopped a move
         self.deeper = 0.0                              # m, see false_entry_mm
         self.zero: list[float] = [0.0, 0.0, 0.0]
+        self.tips = ctx.robot.fingertip.shear() is not None
+        self.pushed: list[float] = [0.0] * 4           # the strongest push measured at the fingertips
+        self.depth = 0.0                               # mm, where the push ended
+
+    def limit(self, what: str) -> float:
+        return self.ctx.robot.guard.limit(f"{'fingertip' if self.tips else 'insert'} {what}")
+
+    def touch(self) -> float:
+        """For the guard, during a move. No fresh values: more than any limit, so the arm stops."""
+        now = self.ctx.robot.fingertip.shear()
+        return 999.0 if now is None else pads([a - b for a, b in zip(now, self.zero)])
 
     # ----- small building blocks
     def at(self, depth_mm: float, off=(0.0, 0.0)) -> list[float]:
@@ -67,12 +91,19 @@ class TapSearch:
     def move(self, pose) -> bool:
         """False when the force guard stopped the arm on the way."""
         guard = self.ctx.robot.guard
-        guard.begin("insert move", new_path=False)     # may start under load: allowed to back out
-        try:
-            self.ctx.move_l(pose, self.p.speed)
-            return True
-        except self.ForceLimit:
-            return False
+        for again in (True, False):
+            guard.begin("insert move", new_path=False)     # may start under load: allowed to back out
+            try:
+                self.ctx.move_l(pose, self.p.speed)
+                return True
+            except self.ForceLimit:
+                trip = guard.last_trip or {}
+            if not self.tips or trip.get("sensor") == "fingertips" or self.touch() > self.limit("push"):
+                return False
+            what = f"motor estimate {trip.get('contact_n', 0):.0f} N, but only {self.touch():.0f} N at the fingertips"
+            if not again:
+                raise self.ForceLimit(f"{what}, twice: does the arm or the gripper touch something?", recoverable=False)
+            self.ctx.event(f"{what} → once more", "recovery")
 
     def measure(self) -> list[float]:
         """The force while the arm stands still."""
@@ -80,34 +111,58 @@ class TapSearch:
         got = []
         for _ in range(self.p.samples):
             self.ctx.check()
-            f = self.ctx.force()
+            f = self.ctx.robot.fingertip.shear() if self.tips else self.ctx.force()
             if f and None not in f:
                 got.append(f)
             time.sleep(0.02)
         if not got:
             raise self.ForceLimit("no force data: tap search not possible", recoverable=False)
-        return [sum(f[k] for f in got) / len(got) for k in range(3)]
+        return [sum(f[k] for f in got) / len(got) for k in range(len(got[0]))]
+
+    def retare(self) -> None:
+        """Zero in free air."""
+        self.ctx.robot.guard.tare()
+        if self.tips:
+            self.ctx.robot.tare_fingertip_quiet()      # the display
+        self.zero = self.measure()
 
     def contact(self, moved_ok: bool) -> float:
         """Force above the zero. A move stopped by the guard always counts as contact."""
-        c = math.dist(self.measure(), self.zero)
+        change = [a - b for a, b in zip(self.measure(), self.zero)]
+        c = pads(change) if self.tips else math.hypot(*change)
+        if self.tips and c > pads(self.pushed):
+            self.pushed = change
         self.ctx.runner.peak = max(self.ctx.runner.peak, c)
         self.ctx.robot.tries.note_peak(c)
-        return c if moved_ok else max(c, self.ctx.robot.guard.limit("insert move"))
+        return c if moved_ok else max(c, self.limit("move"))
 
     # ----- the search
-    def run(self) -> None:
-        guard, p = self.ctx.robot.guard, self.p
+    def run(self) -> bool | None:
+        """True: the plug is in and latched. False: in, but the tug test felt no latch. None: not tested."""
+        guard = self.ctx.robot.guard
+        self.ctx.event("force from the fingertip sensors" if self.tips else
+                       "no fingertip data: force from the motor estimate, no tug test", "info" if self.tips else "recovery")
+        try:
+            if self.tips:
+                self.zero = self.measure()
+                guard.touch, guard.touch_limit = self.touch, self.limit("move")
+            self.search()
+            return self.tug() if self.tips else None
+        finally:
+            guard.touch = None
+
+    def search(self) -> None:
+        p = self.p
         points = ring_points(p.pitch_mm, p.radius_mm)
         for n, off in enumerate(points, 1):
             deep = self.deeper * 1000
             # 1 mm higher first, then down: the zero is measured after the same kind of move as the tap
             if not (self.move(self.at(deep - p.above_mm - 1, off)) and self.move(self.at(deep - p.above_mm, off))):
                 raise self.ForceLimit("contact above the port: is something in the way?", recoverable=False)
-            guard.tare()
-            self.zero = self.measure()
+            self.retare()
+            self.pushed = [0.0] * 4
             c = self.contact(self.move(self.at(deep, off)))
-            limit = guard.limit("insert tap")
+            limit = self.limit("tap")
             where = f"tap {n}/{len(points)} at {off[0]:+.1f} / {off[1]:+.1f} mm: {c:.0f} N"
             if c > limit:
                 self.ctx.event(f"{where} > {limit:.0f} N, on the face → next point")
@@ -125,8 +180,9 @@ class TapSearch:
         while depth < end - 1e-6:
             nxt = min(depth + p.step_mm, end)
             c = self.contact(self.move(self.at(nxt, off)))
+            self.depth, self.off = nxt, off
             early = nxt - start_mm <= p.false_entry_mm  # the first mm go in easily, or it is not the opening
-            if c <= self.ctx.robot.guard.limit("insert tap" if early else "insert push"):
+            if c <= self.limit("tap" if early else "push"):
                 depth = nxt
                 continue
             if end - nxt <= p.seated_mm:
@@ -148,6 +204,30 @@ class TapSearch:
             raise self.ForceLimit(f"the arm stopped {missing:.1f} mm before the end")
         self.ctx.event(f"end position reached ({end:.0f} mm)", "success")
         return True
+
+    def tug(self) -> bool:
+        """Back until the push has gone, then tug_mm more. A latch pulls against it; afterwards back to the end."""
+        p = self.p
+
+        def pull() -> float:
+            """N against the direction of the push before; no clear push before: any force."""
+            change = [a - b for a, b in zip(self.measure(), self.zero)]
+            if pads(self.pushed) < 1.0:
+                return pads(change)
+            sides = [(change[i:i + 2], self.pushed[i:i + 2]) for i in (0, 2)]
+            return -sum((c[0] * q[0] + c[1] * q[1]) / (math.hypot(*q) or 1.0) for c, q in sides)
+
+        back = 0.0
+        while pull() < -1.0 and back < p.tug_relax_mm:     # still pressed in
+            back += 0.5
+            self.move(self.at(self.depth - back, self.off))
+        self.move(self.at(self.depth - back - p.tug_mm, self.off))
+        n = pull()
+        self.move(self.at(self.depth, self.off))
+        ok = n >= p.tug_n
+        self.ctx.event(f"tug test {back + p.tug_mm:.1f} mm back: {n:.1f} N, " + ("latched" if ok else "NO latch felt"),
+                       "success" if ok else "recovery")
+        return ok
 
     def wiggle(self, depth_mm: float, off) -> None:
         """A little back to take the pressure off, then left, right, forward, back, and to the middle again."""
