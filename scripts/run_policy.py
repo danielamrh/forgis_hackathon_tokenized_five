@@ -10,7 +10,8 @@ Then, first without moving anything:
 --task must be word for word a task of the training. The cell's token comes from CELL_TOKEN.
 
 SPACE stops the arm. It also stops by itself when:
-  it presses with more than --max-force (an estimate, compared with the start)
+  it presses with more than --max-force for a quarter second (a rough estimate from the motors, compared with the start)
+  the open fingers touch something with more than --max-touch (measured in the fingertips, compared with the start)
   the model asks for a jump, or it or the cell stops answering
 The fingertips stay above --floor, every joint within --max-delta-deg of where it started.
 Nothing else prevents collisions. Someone at the emergency stop, always.
@@ -36,6 +37,7 @@ import zmq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.operator_ui.camera_stream import CameraStream  # noqa: E402
+from src.operator_ui.fingertip import FoxgloveSource  # noqa: E402
 
 STEP_S = 1 / 15  # between two targets: the recordings' frame interval
 HORIZON = 16
@@ -44,6 +46,10 @@ HOLD_S = 2.0  # the first batch holds the arm while the model thinks
 JUMP_RAD = 0.7  # a target further from the arm than this is no motion the cell could do in time
 MODEL_M = 0.01  # this file's arm against the real one
 CLOSE_ABOVE, OPEN_BELOW = 0.7, 0.3  # the gripper's action, 0 open .. 1 close; in between: as it is
+PRESS_S = 0.25  # the motor estimate must stay above --max-force this long: in good recordings it jumps to 75 N for 0.03 s
+TOUCH_S = 0.08  # the same for the fingertip sensors, which measure
+PICKUP = Path(__file__).resolve().parents[1] / "configs" / "pickup.json"
+START_FROM_MM, START_SPEED, LIFT_SPEED = 90, 0.1, 0.02  # --go-to-start: only from above the plugs; rad/s, m/s
 LANGUAGE = "annotation.human.task_description"
 
 # The UFactory 850 (the organisers' URDF): xyz (m) and rpy (rad) before each joint, every axis z
@@ -223,12 +229,52 @@ def force_of(state):
     return force if np.isfinite(force).all() else None
 
 
+class Lasting:
+    """True once a value has stayed above its limit for long enough: one high reading is noise, a push lasts."""
+
+    def __init__(self, limit, seconds):
+        self.limit, self.seconds, self.since, self.most = limit, seconds, None, 0.0
+
+    def over(self, value, now):
+        self.most = max(self.most, value)
+        if value <= self.limit:
+            self.since = None
+            return False
+        self.since = now if self.since is None else self.since
+        return now - self.since >= self.seconds
+
+
+class Touch:
+    """What the sensors in the fingertips measure (N), compared with the start. Only while the gripper is open."""
+
+    def __init__(self, host):
+        self.rest, self.now = {}, {}
+        self.source = FoxgloveSource(host, on_sample=self.sample)
+
+    def sample(self, side, wrench):
+        self.now[side] = (time.monotonic(), np.array(wrench[:3], float))
+
+    def zero(self):
+        """Remembers the values at rest; False when the sensors don't answer."""
+        end = time.monotonic() + 3
+        while len(self.now) < 2 and time.monotonic() < end:
+            time.sleep(0.05)
+        self.rest = {side: force for side, (_, force) in self.now.items()}
+        return len(self.rest) == 2
+
+    def force(self):
+        """The stronger side; None without fresh values."""
+        fresh = [np.linalg.norm(f - self.rest[s]) for s, (at, f) in self.now.items() if s in self.rest and time.monotonic() - at < 0.5]
+        return float(max(fresh)) if fresh else None
+
+
 class Guard:
     """Watches the force, the robot's mode and the SPACE key, next to the loop, and stops the arm itself."""
 
-    def __init__(self, cell, rest, max_force):
-        self.cell, self.rest, self.max_force = cell, rest, max_force
-        self.why, self.most = None, 0.0  # why it ended; the highest force
+    def __init__(self, cell, rest, max_force, touch=None, max_touch=20.0, is_open=lambda: True):
+        self.cell, self.rest, self.touch, self.is_open = cell, rest, touch, is_open
+        self.press, self.contact = Lasting(max_force, PRESS_S), Lasting(max_touch, TOUCH_S)
+        self.why = None  # why it ended
         self.done = threading.Event()
         self.threads = [threading.Thread(target=work, daemon=True) for work in (self.watch, self.keys)]
         for thread in self.threads:
@@ -252,15 +298,17 @@ class Guard:
                 if lost >= 3:
                     self.end("the cell doesn't answer")
                 continue
-            force = force_of(state)
-            if state["mode"] != "ready":
+            force, now = force_of(state), time.monotonic()
+            touched = self.touch.force() if self.touch is not None and self.is_open() else None
+            if touched is not None and self.contact.over(touched, now):
+                self.end(f"the fingertips touched something: {touched:.0f} N")
+            elif state["mode"] != "ready":
                 self.end(f"the robot is not ready but {state['mode']}")
             elif force is not None and self.rest is not None:
                 push = float(np.linalg.norm(force - self.rest))
-                self.most = max(self.most, push)
-                if push > self.max_force:
-                    self.end(f"it pressed with about {push:.0f} N")
-            time.sleep(0.05)
+                if self.press.over(push, now):
+                    self.end(f"it pressed with about {push:.0f} N for {PRESS_S} s")
+            time.sleep(0.02)
 
     def keys(self):
         import msvcrt
@@ -294,7 +342,7 @@ class Gripper:
             print("gripper:", error)
 
 
-def drive(cell, guarded, eyes, model, args, caps, gripper):
+def drive(cell, guarded, eyes, model, args, caps, gripper, touch=None):
     """The loop: look, ask, send the targets that are still to come. Returns why it ended."""
     guard = None
     try:
@@ -305,7 +353,8 @@ def drive(cell, guarded, eyes, model, args, caps, gripper):
         delta = math.radians(args.max_delta_deg)
         low = np.maximum(start - delta, caps["joint_min"])
         high = np.minimum(start + delta, caps["joint_max"])
-        guard = Guard(guarded, force_of(state), args.max_force)
+        guard = Guard(guarded, force_of(state), args.max_force, touch, args.max_touch,
+                      lambda: gripper is None or not gripper.closed)
         if guard.rest is None:
             print("WARNING: no force estimate from this arm, --max-force does nothing")
         began, turns, slowest, said = time.monotonic(), 0, 0.0, []
@@ -332,7 +381,8 @@ def drive(cell, guarded, eyes, model, args, caps, gripper):
             turns, slowest = turns + 1, max(slowest, elapsed)
             time.sleep(max(0.0, args.every - (time.monotonic() - seen["at"])))
         average = (time.monotonic() - began) / max(turns, 1)
-        print(f"{turns} turns, one every {average:.2f} s, the slowest answer {slowest:.2f} s, at most {guard.most:.0f} N")
+        print(f"{turns} turns, one every {average:.2f} s, the slowest answer {slowest:.2f} s")
+        print(f"highest values: motor estimate {guard.press.most:.0f} N, fingertips {guard.contact.most:.1f} N")
         return guard.why or "the time is over"
     except KeyboardInterrupt:
         return "Ctrl-C"
@@ -347,6 +397,55 @@ def drive(cell, guarded, eyes, model, args, caps, gripper):
             print(f"servo_stop: {error}")
 
 
+def go_to_start(cell, guarded, end, touch):
+    """Slowly to where the recordings of this end began (configs/pickup.json). Returns why it was stopped, or None."""
+    goal = np.array(json.loads(PICKUP.read_text(encoding="utf-8"))[end]["start_joints"], float)
+    state = cell.state()
+    here = np.array(state["position"], float)
+    if np.linalg.norm(fingertips(goal) - fingertips(here)) < 0.003 and np.abs(goal - here).max() < math.radians(2):
+        print("already at the start position")
+        return None
+    if state["mode"] != "ready":
+        raise SystemExit(f"the robot is not ready but {state['mode']}: enable it first")
+    fingers = cell.gripper_state()
+    if fingers["width"] < 0.08 or fingers["grip_detected"]:
+        raise SystemExit(f"the gripper is not open ({1000 * fingers['width']:.0f} mm): open it fully first, nothing in it")
+    guard = Guard(guarded, None, math.inf, touch)  # the motor estimate shifts with the pose: here only touch and SPACE
+    try:
+        up = START_FROM_MM / 1000 + 0.01 - state["tcp_pose"][2]
+        if up > 0.01:
+            print(f"first straight up by {1000 * up:.0f} mm, slowly")
+            if input("gripper empty, way up free, someone at the E-stop? type go: ").strip().lower() != "go":
+                raise SystemExit("nothing moved")
+            pose = list(state["tcp_pose"])
+            pose[2] += up
+            cell.move_l(pose, speed=LIFT_SPEED)
+            if guard.why:
+                return guard.why
+            here = np.array(cell.state()["position"], float)
+        return turn_to_start(cell, guard, here, goal)
+    except Exception as error:
+        return guard.why or str(error)
+    finally:
+        guard.done.set()
+
+
+def turn_to_start(cell, guard, here, goal):
+    """The second part, from above the plugs: every joint to its start."""
+    path = [1000 * fingertips(here + f * (goal - here)) for f in np.linspace(0, 1, 21)]
+    turn = math.degrees(np.abs(goal - here).max())
+    if path[0][2] < START_FROM_MM:
+        raise SystemExit(f"the fingertips are only {path[0][2]:.0f} mm high: jog straight up to {START_FROM_MM} mm first")
+    if turn > 60 or min(p[2] for p in path) < path[-1][2] - 5:
+        raise SystemExit(f"too far from the start position (one joint by {turn:.0f} deg): move closer by hand first")
+    print(f"to the start position: from {path[0].round()} to {path[-1].round()} mm, at most {turn:.0f} deg per joint, slowly")
+    if input("way free, gripper empty, someone at the E-stop? type go: ").strip().lower() != "go":
+        raise SystemExit("nothing moved")
+    if guard.why is None:
+        cell.move_j(goal.tolist(), speed=START_SPEED)
+    return guard.why
+
+
 def main():
     from cell_api import Cell
 
@@ -358,9 +457,11 @@ def main():
     parser.add_argument("--every", type=float, default=0.4, help="ask the model this often, s")
     parser.add_argument("--floor", type=float, default=0.0, help="lowest fingertip height, m, base frame")
     parser.add_argument("--max-force", type=float, default=40.0, help="N: above it the arm stops")
+    parser.add_argument("--max-touch", type=float, default=20.0, help="N at the open fingertips: above it the arm stops")
     parser.add_argument("--max-delta-deg", type=float, default=10.0, help="raise it once the policy behaves")
     parser.add_argument("--force", type=float, default=10.0, help="grip force, N")
     parser.add_argument("--image-size", type=int, nargs=2, default=[640, 480], help="the dataset's width and height")
+    parser.add_argument("--go-to-start", choices=["A", "B"], help="first go where the recordings began: A SFP, B SC")
     parser.add_argument("--no-gripper", action="store_true", help="never move the gripper")
     parser.add_argument("--dry-run", action="store_true", help="ask the model three times, move nothing")
     args = parser.parse_args()
@@ -374,6 +475,14 @@ def main():
     print(f"arm model against the robot: {1000 * off:.1f} mm")
     if not off < MODEL_M:  # also refuses NaN
         raise SystemExit("the arm model doesn't match the robot: nothing moved")
+
+    if args.go_to_start:
+        tips = Touch(args.host)
+        why = go_to_start(cell, Cell(args.host, token, timeout_s=1.0, connect_timeout_s=1.0), args.go_to_start, tips if tips.zero() else None)
+        tips.source.stop()
+        if why:
+            raise SystemExit(f"stopped on the way to the start position: {why}")
+        state = cell.state()
 
     host, _, port = args.policy.rpartition(":")
     model = Gr00t(host, port)
@@ -410,7 +519,11 @@ def main():
         fingers = cell.gripper_state()
         gripper = Gripper(Cell(args.host, token), args.force, fingers["grip_detected"] or fingers["width"] < 0.05)
     guarded = Cell(args.host, token, timeout_s=1.0, connect_timeout_s=1.0)
-    print("ended:", drive(cell, guarded, eyes, model, args, caps, gripper))
+    touch = Touch(args.host)
+    if not touch.zero():
+        print("WARNING: the fingertip sensors don't answer, only the rough motor estimate stops the arm")
+        touch = None
+    print("ended:", drive(cell, guarded, eyes, model, args, caps, gripper, touch))
 
 
 if __name__ == "__main__":

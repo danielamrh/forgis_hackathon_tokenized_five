@@ -12,7 +12,7 @@
   },
   "B": {
     "task": "pick up the SC connector",
-    "start_joints": [-1.1804, -0.7538, -1.3449, 3.1665, 0.6945, 3.8984],
+    "start_joints": [-1.1817, -0.7115, -1.3110, 3.1655, 0.6154, 3.9026],
     "max_delta_deg": 25.0,
     "floor_m": 0.008,
     "seconds": 20.0,
