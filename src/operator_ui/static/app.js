@@ -223,6 +223,8 @@ function renderTop() {
   const rows = (S.actions || []).slice().reverse().map((a) =>
     `<li>${a.time} · <b>${esc(a.who)}</b> · ${esc(a.action)} · <span class="${a.result === "error" ? "err" : ""}">${esc(a.result)}</span></li>`).join("");
   $$(".actions").forEach((ul) => setHtml(ul, rows));
+  const last = (S.actions || []).slice(-1)[0];
+  $("log-sum").textContent = last ? `${last.time} · ${last.action} · ${last.result}` : "";
 
   // cameras (all screens)
   $$(".cam").forEach((el) => {
@@ -493,13 +495,33 @@ function renderForceRail() {
   const v = on ? ft.push_pull_n : 0;
   const dir = !on ? "none" : Math.abs(v) < 0.5 ? "none" : v > 0 ? "push" : "pull";
   const over = (dir === "push" && v > lim.push) || (dir === "pull" && -v > lim.pull);
-  $("vp-force").className = `vp-force vf-${dir}${over ? " vf-alarm" : ""}${on ? "" : " vf-off"}`;
+  const rail = $("vp-force");
+  rail.className = `vp-force vf-${dir}${over ? " vf-alarm" : ""}${on ? "" : " vf-off"}`;
   $("vf-value").textContent = on ? `${v > 0.05 ? "+" : v < -0.05 ? "−" : ""}${Math.abs(v).toFixed(1)}` : "–";
   $("vf-dir").textContent = !on ? "no sensor" : dir === "none" ? "free" : over ? "over limit" : dir;
+  const pos = (x) => 50 - (Math.max(-PP_RANGE, Math.min(PP_RANGE, x)) / PP_RANGE) * 50;   // +range at the top (0 %)
+  const f = $("vf-fill"), a = pos(v);
+  f.style.top = `${Math.min(a, 50)}%`;
+  f.style.height = `${Math.abs(50 - a)}%`;
+  $("vf-lim-push").style.top = `${pos(lim.push)}%`;
+  $("vf-lim-pull").style.top = `${pos(-lim.pull)}%`;
+  $("vf-lim-push").querySelector("b").textContent = lim.push > PP_RANGE ? `${lim.push}↑` : lim.push;
+  $("vf-lim-pull").querySelector("b").textContent = lim.pull > PP_RANGE ? `${lim.pull}↓` : lim.pull;
+  $("vf-over-push").style.height = `${pos(lim.push)}%`;
+  $("vf-over-pull").style.top = `${pos(-lim.pull)}%`;
+  $("vf-top").textContent = `+${PP_RANGE}`;
+  $("vf-bottom").textContent = `−${PP_RANGE}`;
   $("vf-grip").textContent = on && ft.grip_n != null ? `${Math.round(ft.grip_n)} N` : "–";
   $("vf-contact").textContent = g.contact_n == null ? "–" : `${Math.round(g.contact_n)} N`;
   $("vf-contact").className = g.level === "red" ? "bad" : g.level === "yellow" ? "warn" : "";
-  $("vf-lims").textContent = `stop ↑ ${lim.push} · ↓ ${lim.pull} N`;
+  // live plot panel under Tool position (the curve itself is drawn in drawPlots)
+  $("pl-panel").className = `panel pl-panel pl-${dir}${over ? " pl-alarm" : ""}${on ? "" : " pl-off"}`;
+  $("pl-value").textContent = $("vf-value").textContent;
+  $("pl-dir").textContent = $("vf-dir").textContent;
+  $("pl-grip").textContent = $("vf-grip").textContent;
+  $("pl-contact").textContent = $("vf-contact").textContent;
+  $("pl-contact").className = $("vf-contact").className;
+  $("pl-lims").textContent = `stop ↑ ${lim.push} · ↓ ${lim.pull} N`;
   // what the closed Control panel shows in its header
   const gr = S.gripper || {};
   const why = motionBlock();
@@ -807,14 +829,19 @@ function camLoop() {
 
 // ------------------------------------------------------------------ tabs
 // Control accordion (jog + gripper): closed by default, open state kept for this browser tab.
-function setControlOpen(open) {
-  $("ctl-body").hidden = !open;
-  $("ctl-toggle").setAttribute("aria-expanded", String(open));
-  $("ctl-panel").classList.toggle("open", open);
-  sessionStorage.setItem("c06_ctl_open", open ? "1" : "");
+function accordion(name) {
+  const panel = $(`${name}-panel`), body = $(`${name}-body`), head = $(`${name}-toggle`);
+  const set = (open) => {
+    body.hidden = !open;
+    head.setAttribute("aria-expanded", String(open));
+    panel.classList.toggle("open", open);
+    sessionStorage.setItem(`c06_${name}_open`, open ? "1" : "");
+  };
+  head.onclick = () => set(body.hidden);
+  set(sessionStorage.getItem(`c06_${name}_open`) === "1");
 }
-$("ctl-toggle").onclick = () => setControlOpen($("ctl-body").hidden);
-setControlOpen(sessionStorage.getItem("c06_ctl_open") === "1");
+accordion("ctl");
+accordion("log");
 
 // Cell viewport: Cameras (both) | Wrist | Overhead | 3D twin. The twin's own cards (Target / Go, ports from the camera)
 // show only when they make sense. Remembered in this browser.
