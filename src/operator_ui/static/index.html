@@ -138,7 +138,7 @@
 
     <div class="panel acc" id="fh-panel">
       <button class="acc-head" id="fh-toggle" aria-expanded="false" aria-controls="fh-body">
-        <span class="acc-title"><b>Force history</b><span class="muted">1 row per second</span></span>
+        <span class="acc-title"><b>Force history</b><span class="muted">30 rows per second</span></span>
         <span class="acc-sum" id="fh-sum"></span>
         <span class="acc-chev" aria-hidden="true"></span>
       </button>
@@ -151,7 +151,7 @@
         <button class="btn small ghost" id="fh-del" title="Delete the selected recording">Delete</button>
         </div>
         <div class="fh-wrap"><table class="fh-table">
-          <thead><tr><th>Time</th><th>Push / pull N</th><th>Grip N</th><th>Contact est. N</th><th>Gripper mm</th><th>Action</th><th>Event</th></tr></thead>
+          <thead><tr><th>Time</th><th title="Measured at the fingertips: + push, - pull">Push/pull N</th><th title="Squeeze force of the fingers">Grip N</th><th title="Contact force estimated from the motor currents">Est. N</th><th title="Gripper opening">Width mm</th><th title="Tool position, base frame">X mm</th><th>Y mm</th><th>Z mm</th><th>Action</th><th>Event</th></tr></thead>
           <tbody id="fh-rows"></tbody></table></div>
         <div class="muted small-text" id="fh-note"></div>
       </div>

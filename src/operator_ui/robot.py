@@ -164,20 +164,22 @@ class RobotService:
     # ------------------------------------------------------------------ polling
     def _poll_state(self):
         period = 1.0 / self.s.state_hz
-        n = 0
+        last_grip = last_slow = 0.0
         while self._running:
             t0 = time.time()
             try:
                 if not self.capabilities:
                     self.capabilities = self.cell.capabilities()
                 st = self.cell.state()
-                if n % 2 == 0:
+                if t0 - last_grip >= 0.2:            # gripper 5 Hz
+                    last_grip = t0
                     self._gripper = self.cell.gripper_state()
                     g = self._gripper
                     # open (> 50 mm) and empty: the pads touch nothing, so their Fz is the sensor offset
                     if isinstance(g.get("width"), (int, float)) and g["width"] > 0.05 and not g.get("grip_detected"):
                         self.fingertip.update_grip_zero()
-                if n % 10 == 0:
+                if t0 - last_slow >= 1.0:            # slow things 1 Hz
+                    last_slow = t0
                     self._poll_slow()
                 self._state = st
                 self._last_rx = time.time()
@@ -194,7 +196,6 @@ class RobotService:
                 self._connected = False
                 self._conn_error = plain_error(e)
                 time.sleep(1.0)
-            n += 1
             time.sleep(max(0.0, period - (time.time() - t0)))
 
     def _poll_slow(self):
@@ -479,9 +480,12 @@ class RobotService:
         ok = ft.available()
         pp, grip = (ft.push_pull(), ft.grip()) if ok else (None, None)
         w = g.get("width")
-        return {"push_pull_n": None if pp is None else round(pp, 1), "grip_n": None if grip is None else round(grip, 1),
+        pose = (self._state or {}).get("tcp_pose") or []
+        xyz = [round(v * 1000, 2) for v in pose[:3]] if len(pose) >= 3 else [None, None, None]
+        return {"push_pull_n": None if pp is None else round(pp, 2), "grip_n": None if grip is None else round(grip, 1),
                 "contact_n": None if self.guard.contact is None else round(self.guard.contact, 1),
                 "gripper_mm": round(w * 1000, 1) if isinstance(w, (int, float)) else None,
+                "x_mm": xyz[0], "y_mm": xyz[1], "z_mm": xyz[2],
                 "action": self.busy or ("teleop" if self.jog_on else "")}
 
     def set_pp_limits(self, who: str, push, pull) -> dict:

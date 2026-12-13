@@ -1,11 +1,13 @@
-// Force history table (Cell tab): one row per second + event rows, newest on top.
+// Force history table (Cell tab): 30 rows per second + event rows, newest on top. The table shows the newest
+// SHOW rows (a browser table with thousands of rows stutters); the CSV of a recording has every row.
 // Live: always on, last 10 min, not saved. ● Record ... ■ Stop saves a recording (data/logs/force/rec_*.csv),
 // which can be opened from the list, downloaded as CSV and deleted.
 (() => {
   const C = window.c06;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const MAX_LIVE = 600;
+  const MAX_LIVE = 30 * 60;   // keep 1 min live in the browser
+  const SHOW = 600;           // rows drawn in the table (20 s live)
   let rows = [];            // newest last
   let lastT = 0;
   let view = "live";        // "live" or a recording id
@@ -16,12 +18,13 @@
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
   function rowHtml(r) {
-    const pp = r.push_pull_n === "" || r.push_pull_n == null ? null : Number(r.push_pull_n);
+    const pp = r.push_pull_n === "" || r.push_pull_n == null ? null : Number(r.push_pull_n);  // 2 decimals stored
     const ev = r.event || "";
     const cls = !ev ? "" : /arm stopped|STOP FAILED/i.test(ev) ? "fh-stop" : /^recording/.test(ev) ? "fh-rec" : "fh-ev";
     const ppCls = pp == null || Math.abs(pp) < 0.5 ? "" : pp > 0 ? "push" : "pull";
     return `<tr class="${cls}"><td>${esc(r.time)}</td><td class="num ${ppCls}">${pp == null ? "–" : (pp > 0 ? "+" : "") + pp.toFixed(1)}</td>`
       + `<td class="num">${num(r.grip_n)}</td><td class="num">${num(r.contact_n)}</td><td class="num">${num(r.gripper_mm)}</td>`
+      + `<td class="num">${num(r.x_mm)}</td><td class="num">${num(r.y_mm)}</td><td class="num">${num(r.z_mm)}</td>`
       + `<td>${esc(r.action || "")}</td><td class="ev">${esc(ev)}</td></tr>`;
   }
 
@@ -33,12 +36,19 @@
   function render() {
     const body = $("fh-rows");
     if (!body) return;
-    body.innerHTML = rows.slice().reverse().map(rowHtml).join("") || `<tr><td colspan="7" class="muted">No rows yet.</td></tr>`;
+    const wrap = body.closest(".fh-wrap");
+    const holding = view === "live" && wrap && wrap.scrollTop > 4;   // scrolled down to read: don't move the rows
+    if (!holding) {
+      const shown = rows.slice(-SHOW).reverse();
+      body.innerHTML = shown.map(rowHtml).join("") || `<tr><td colspan="10" class="muted">No rows yet.</td></tr>`;
+    }
     const ev = rows.filter((r) => r.event).length;
     const sel = recs.find((r) => r.id === view);
+    const cut = rows.length > SHOW ? ` · table shows the newest ${SHOW}` : "";
     $("fh-note").textContent = view === "live"
-      ? `Live: last ${Math.min(rows.length, MAX_LIVE)} rows, not saved${paused ? " · paused" : ""} · ${ev} events · press ● Record to save a recording`
-      : `Recording ${sel ? sel.started : view}: ${rows.length} rows · ${ev} events${sel && sel.active ? " · still recording" : ""}`;
+      ? (holding ? "Live held while you scroll · scroll to the top to follow again"
+        : `Live: ${rows.length} rows (30/s), not saved${paused ? " · paused" : ""} · ${ev} events${cut} · press ● Record to save`)
+      : `Recording ${sel ? sel.started : view}: ${rows.length} rows · ${ev} events${cut}, CSV has all${sel && sel.active ? " · still recording" : ""}`;
     const edit = canEdit();
     const btn = $("fh-rec");
     btn.textContent = rec ? `■ Stop  ${mmss(rec.seconds)} · ${rec.rows} rows` : "● Record";
@@ -116,7 +126,7 @@
       await poll();
     }
   };
-  setInterval(poll, 1000);
+  setInterval(poll, 500);
   poll();
   window.c06history = { get rows() { return rows; }, poll };
 })();

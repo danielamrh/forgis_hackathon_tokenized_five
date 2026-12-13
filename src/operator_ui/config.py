@@ -97,7 +97,7 @@ class Settings:
     token: str = ""
     cameras: list[str] = field(default_factory=lambda: ["cam1", "cam2"])
     camera_labels: dict[str, str] = field(default_factory=lambda: {"cam1": "Wrist (cam1)", "cam2": "Overhead (cam2)"})
-    state_hz: float = 10.0
+    state_hz: float = 30.0       # robot state poll (force history rows come at this rate)
     camera_fps: float = 3.0
     limits: Limits = field(default_factory=Limits.load)
 

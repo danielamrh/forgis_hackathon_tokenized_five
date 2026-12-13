@@ -177,8 +177,10 @@ def test_force_history_live_rows_and_recordings(env):
     ready(c)
     time.sleep(2.3)
     r = c.get("/api/force/history?since=0").json()
-    assert len(r["rows"]) >= 2 and r["recording"] is None and r["recordings"] == []     # live only, nothing saved
-    assert {"time", "push_pull_n", "grip_n", "contact_n", "gripper_mm", "action", "event"} <= set(r["rows"][0])
+    assert len(r["rows"]) >= 40 and r["recording"] is None and r["recordings"] == []    # ~30 rows/s, live only
+    assert {"time", "push_pull_n", "grip_n", "contact_n", "gripper_mm", "x_mm", "y_mm", "z_mm", "action", "event"} <= set(r["rows"][0])
+    assert any(x["x_mm"] is not None for x in r["rows"])                                      # tool position is in it
+    assert "." in r["rows"][-1]["time"]                                                       # ms in the time
     assert c.post("/api/force/rec/start", json={"client": "B"}).status_code == 403          # driver only
     rid = c.post("/api/force/rec/start", json={"client": "A"}).json()["result"]["id"]
     assert c.post("/api/force/rec/start", json={"client": "A"}).status_code == 409          # already recording
@@ -187,7 +189,7 @@ def test_force_history_live_rows_and_recordings(env):
     time.sleep(1.2)
     assert c.post("/api/force/rec/delete", json={"client": "A", "id": rid}).status_code == 409   # stop first
     res = c.post("/api/force/rec/stop", json={"client": "A"}).json()["result"]
-    assert res["id"] == rid and res["rows"] >= 3
+    assert res["id"] == rid and res["rows"] >= 40
     lst = c.get("/api/force/history").json()["recordings"]
     assert [x["id"] for x in lst] == [rid] and not lst[0]["active"]
     rows = c.get(f"/api/force/history?rec={rid}").json()["rows"]

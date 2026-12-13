@@ -407,10 +407,11 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 .pp-head { margin-top: 14px; }
 /* --- force history table --- */
 .fh-controls select { padding: 4px; border: 1px solid #c4cad2; border-radius: 6px; background: #fff; }
-.fh-wrap { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
-.fh-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.fh-table th { position: sticky; top: 0; background: #f4f5f7; text-align: left; font-weight: 600; color: var(--muted); padding: 4px 8px; }
-.fh-table td { padding: 3px 8px; border-top: 1px solid #eef0f3; white-space: nowrap; }
+.fh-wrap { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.fh-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.fh-table th { position: sticky; top: 0; background: #f4f5f7; text-align: left; font-weight: 600; color: var(--muted); padding: 4px 6px; }
+.fh-table th { white-space: nowrap; }
+.fh-table td { padding: 3px 6px; border-top: 1px solid #eef0f3; white-space: nowrap; }
 .fh-table td.num { text-align: right; font-family: ui-monospace, Consolas, monospace; }
 .fh-table td.push { color: #2563eb; } .fh-table td.pull { color: #e8590c; }
 .fh-table tr.fh-ev td { background: #fff8e6; }
