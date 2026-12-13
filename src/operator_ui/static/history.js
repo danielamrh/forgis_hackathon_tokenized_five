@@ -50,6 +50,9 @@
     $("fh-csv").classList.toggle("disabled", view === "live");
     $("fh-csv").href = view === "live" ? "#" : `/api/force/history.csv?rec=${view}`;
     $("fh-del").disabled = view === "live" || !edit || (sel && sel.active);
+    const sum = $("fh-sum");
+    sum.textContent = rec ? `● REC ${mmss(rec.seconds)} · ${rec.rows} rows` : `${recs.length} recording${recs.length === 1 ? "" : "s"} · live`;
+    sum.classList.toggle("rec", !!rec);
   }
 
   function renderList() {

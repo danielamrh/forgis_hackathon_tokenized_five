@@ -489,20 +489,6 @@ function statsSource(c) {
 // Force rail next to the viewport: measured push (up) / pull (down) on the same scale as the force card,
 // with the two stop limits; grip and the motor-current estimate underneath.
 function renderForceRail() {
-  // live push/pull card under Tool position (its curve is drawn in drawPlots)
-  const ft = S.fingertip || {}, g = S.force_guard || {};
-  const lim = ppEdit || g.pp_limits || { push: 15, pull: 40 };
-  const on = !!ft.available && ft.push_pull_n != null;
-  const v = on ? ft.push_pull_n : 0;
-  const dir = !on ? "none" : Math.abs(v) < 0.5 ? "none" : v > 0 ? "push" : "pull";
-  const over = (dir === "push" && v > lim.push) || (dir === "pull" && -v > lim.pull);
-  $("pl-panel").className = `panel pl-panel pl-${dir}${over ? " pl-alarm" : ""}${on ? "" : " pl-off"}`;
-  $("pl-value").textContent = on ? `${v > 0.05 ? "+" : v < -0.05 ? "−" : ""}${Math.abs(v).toFixed(1)}` : "–";
-  $("pl-dir").textContent = !on ? "no sensor" : dir === "none" ? "free" : over ? "over limit" : dir;
-  $("pl-grip").textContent = on && ft.grip_n != null ? `${Math.round(ft.grip_n)} N` : "–";
-  $("pl-contact").textContent = g.contact_n == null ? "–" : `${Math.round(g.contact_n)} N`;
-  $("pl-contact").className = g.level === "red" ? "bad" : g.level === "yellow" ? "warn" : "";
-  $("pl-lims").textContent = `stop ↑ ${lim.push} · ↓ ${lim.pull} N`;
   // what the closed Control panel shows in its header
   const gr = S.gripper || {};
   const why = motionBlock();
@@ -823,6 +809,7 @@ function accordion(name) {
 }
 accordion("ctl");
 accordion("log");
+accordion("fh");
 
 // Cell viewport: Wrist, Overhead and 3D twin are on/off toggles (all on by default), shown side by side.
 // The twin's own cards (Target / Go, ports from the camera) show only when they make sense. Remembered in this browser.

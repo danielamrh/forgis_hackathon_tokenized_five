@@ -61,7 +61,7 @@
   <section class="left">
     <div class="panel viewport" id="cell-view">
       <div class="vp-head">
-        <div class="seg vp-seg" id="vp-seg" role="group" aria-label="Views"><button data-v="wrist" class="on" aria-pressed="true">Wrist</button><button data-v="overhead" class="on" aria-pressed="true">Overhead</button><button data-v="twin" class="on" aria-pressed="true">3D twin</button></div><span class="vp-hint muted">click to show or hide</span>
+        <div class="vp-toggles" id="vp-seg" role="group" aria-label="Show or hide views"><button data-v="wrist" class="on" aria-pressed="true">Wrist</button><button data-v="overhead" class="on" aria-pressed="true">Overhead</button><button data-v="twin" class="on" aria-pressed="true">3D twin</button></div><span class="vp-hint muted">click to show or hide</span>
       </div>
       <div class="vp-main">
         <div class="vp-stage">
@@ -96,22 +96,6 @@
       </div>
         </div>
       </div>
-    </div>
-    <div class="panel" id="fh-panel">
-      <div class="feel-head">
-        <h3>Force history <span class="muted">1 row per second · events highlighted</span></h3>
-        <div class="row fh-controls">
-          <button class="btn small" id="fh-rec" title="Save the rows from now until Stop as a recording">● Record</button>
-          <select id="fh-view" title="Live or a saved recording"></select>
-          <button class="btn small" id="fh-pause">Pause</button>
-          <a class="btn small" id="fh-csv" href="#" download>CSV</a>
-          <button class="btn small ghost" id="fh-del" title="Delete the selected recording">Delete</button>
-        </div>
-      </div>
-      <div class="fh-wrap"><table class="fh-table">
-        <thead><tr><th>Time</th><th>Push / pull N</th><th>Grip N</th><th>Contact est. N</th><th>Gripper mm</th><th>Action</th><th>Event</th></tr></thead>
-        <tbody id="fh-rows"></tbody></table></div>
-      <div class="muted small-text" id="fh-note"></div>
     </div>
   </section>
 
@@ -154,16 +138,24 @@
       </div>
     </div>
 
-    <div class="panel pl-panel" id="pl-panel">
-      <div class="pl-head">
-        <h3>Push / pull <span class="muted">live · 10 s</span></h3>
-        <span class="pl-pill"><b id="pl-value">–</b><i>N</i><span class="pl-dir" id="pl-dir">–</span></span>
-      </div>
-      <div class="pl-plot"><canvas data-plot="pp-live"></canvas></div>
-      <div class="pl-foot">
-        <span>Grip <b id="pl-grip">–</b></span>
-        <span>Contact est. <b id="pl-contact">–</b></span>
-        <span class="pl-lims" id="pl-lims"></span>
+    <div class="panel acc" id="fh-panel">
+      <button class="acc-head" id="fh-toggle" aria-expanded="false" aria-controls="fh-body">
+        <span class="acc-title"><b>Force history</b><span class="muted">1 row per second</span></span>
+        <span class="acc-sum" id="fh-sum"></span>
+        <span class="acc-chev" aria-hidden="true"></span>
+      </button>
+      <div class="acc-body fh-body" id="fh-body" hidden>
+        <div class="row fh-controls">
+        <button class="btn small" id="fh-rec" title="Save the rows from now until Stop as a recording">● Record</button>
+        <select id="fh-view" title="Live or a saved recording"></select>
+        <button class="btn small" id="fh-pause">Pause</button>
+        <a class="btn small" id="fh-csv" href="#" download>CSV</a>
+        <button class="btn small ghost" id="fh-del" title="Delete the selected recording">Delete</button>
+        </div>
+        <div class="fh-wrap"><table class="fh-table">
+          <thead><tr><th>Time</th><th>Push / pull N</th><th>Grip N</th><th>Contact est. N</th><th>Gripper mm</th><th>Action</th><th>Event</th></tr></thead>
+          <tbody id="fh-rows"></tbody></table></div>
+        <div class="muted small-text" id="fh-note"></div>
       </div>
     </div>
 
