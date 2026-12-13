@@ -348,7 +348,8 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
   font-size: 14px; letter-spacing: 4px; text-transform: uppercase; color: #9aa7b4; white-space: nowrap; }
 .cb-team b { color: #f2f5f8; font-weight: 700; }
 #topbar.cbar .stop { margin: 8px 10px 8px 4px; min-height: 48px; border-radius: 8px; width: 100px; }
-@media (max-width: 1280px) { .cb-team { display: none; } }
+/* never hidden: on narrow bars (or zoomed-in browsers) the name docks next to C-06 instead of floating in the middle */
+@media (max-width: 1280px) { .cb-team { position: static; transform: none; display: flex; align-items: center; gap: .55em; flex: none; padding: 0 12px; border-right: 1px solid #232b34; font-size: 11px; letter-spacing: 1.5px; } }
 
 /* --- UX review fixes --- */
 .reason.lock { color: var(--muted); }
@@ -371,9 +372,11 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 #jog-panel.rm-collapsible.open > h3::before { content: "▾ "; }
 #jog-panel.rm-collapsible > h3::after { content: " · fine adjust"; font-weight: 400; color: var(--muted); font-size: 12px; }
 #jog-panel.rm-collapsible:not(.open) > :not(h3) { display: none; }
-   stays clickable in the bar */
 /* the action the state asks for sits right next to the state text (not pushed into the middle of the bar,
    where it collided with the team name); on narrower bars the name gives way to the action */
 .cb-actions { margin-left: 14px; }
-@media (max-width: 1600px) { #topbar:has(.cb-actions > button:not(.hidden)) .cb-team { display: none; } }
+@media (max-width: 1600px) { #topbar:has(.cb-actions > button:not(.hidden)) .cb-team { position: static; transform: none; display: flex; align-items: center; gap: .55em; flex: none; padding: 0 12px; border-right: 1px solid #232b34; font-size: 11px; letter-spacing: 1.5px; } }
 #banner-enable { order: -1; }   /* the main action first, Recover… (secondary) after it */
+
+/* the state is the most important text in the bar: it never gets cut to "Motors …" */
+.cb-st { flex-shrink: 0; }
