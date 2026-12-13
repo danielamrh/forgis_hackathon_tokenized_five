@@ -42,7 +42,7 @@ class FakeCell:
         self.holes: list[dict] = []
         self.plugs: list[dict] = []          # {"pose", "width"}: plugs in their holders, pose = the taught grip
         self.plug_shift: list[float] | None = None   # how the plug is held (as grip.py), None = as taught
-        self.model_error = (0.003, -0.002, 2.0)      # the fake model grips this far off: m along tool y, z, degrees
+        self.model_error = (0.003, -0.002, 2.0)      # the fake model grips this far off: m along tool x, z, degrees about y
         self.model_calls = 0
         self._servo: dict | None = None
         self.stiffness_n_per_mm = 12.0
@@ -442,8 +442,8 @@ class FakeModel:
     def __init__(self, cell: FakeCell, cfg: dict, taught: dict | None):
         from .geometry import axis_angle_quat
         from .grip import compose
-        self.cell, (dy, dz, deg) = cell, cell.model_error
-        goal = compose(taught["tcp_pose"], [0.0, dy, dz, *axis_angle_quat("x", math.radians(deg))])
+        self.cell, (dx, dz, deg) = cell, cell.model_error
+        goal = compose(taught["tcp_pose"], [dx, 0.0, dz, *axis_angle_quat("y", math.radians(deg))])
         self.goal = cell._model().ik(goal, taught["joints"], tol=1e-16)[0] if cell._model() else taught["joints"]
 
     def fingertip_height(self, joints) -> float:

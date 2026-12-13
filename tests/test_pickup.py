@@ -4,6 +4,7 @@ import math
 import random
 
 import pytest
+from cell_api import CellError
 
 from src.operator_ui import grip, model_pick
 from src.operator_ui.geometry import quat_normalize
@@ -32,7 +33,7 @@ def test_correction_brings_the_plug_to_the_same_place():
     r = random.Random(1)
     for _ in range(50):
         taught_grip, port, plug_in_tool = rand_pose(r), rand_pose(r), rand_pose(r, 0.02)
-        slip = [0.0, r.uniform(-.02, .02), r.uniform(-.02, .02), math.sin(a := r.uniform(-.2, .2)), 0.0, 0.0, math.cos(a)]
+        slip = [r.uniform(-.02, .02), 0.0, r.uniform(-.02, .02), 0.0, math.sin(a := r.uniform(-.2, .2)), 0.0, math.cos(a)]
         now = grip.compose(taught_grip, slip)
         plug = grip.compose(taught_grip, plug_in_tool)                       # in its holder: does not move
         plug_in_tool_now = grip.compose(grip.inverse(now), plug)
@@ -42,7 +43,7 @@ def test_correction_brings_the_plug_to_the_same_place():
 
 def test_offset_along_the_closing_direction_is_ignored():
     taught = [0.3, -0.5, 0.03, *quat_normalize([0.1, 0.8, -0.1, 0.5])]
-    now = grip.compose(taught, [0.004, 0, 0, 0, 0, 0, 1])                    # the pads centre the plug again
+    now = grip.compose(taught, [0, 0.004, 0, 0, 0, 0, 1])                    # the pads centre the plug again
     assert same(grip.corrected(taught, grip.plug_shift(taught, now)), taught)
 
 
@@ -65,7 +66,7 @@ def test_model_pickup_then_corrected_insert(env):
     s = run_and_wait(c, 90, kind="end", end="B")
     assert s["skill"]["result"] == "success", s["skill"]["events"]
     grasp = next(p for p in s["skill"]["plan"] if p["step"] == "grasp")
-    assert grasp["attempt"] == 1 and "-2.9 mm sideways" in grasp["note"]      # really the model's own grip
+    assert grasp["attempt"] == 1 and "-3.1 mm sideways" in grasp["note"]      # really the model's own grip
     assert "servo_start" in cell.calls and cell.model_calls > 2
 
 
@@ -105,6 +106,25 @@ def test_nothing_in_the_holder_is_a_failed_grasp(env):
     cell.plugs.clear()
     s = run_and_wait(c, kind="step", end="A", step="grasp")
     assert s["skill"]["result"] == "failed" and "no plug gripped" in s["last_error"]["text"]
+
+
+def test_a_gripper_that_did_not_move_is_asked_again(env, monkeypatch):
+    """Seen on C-06: "gripper_move: failed, the gripper at 0.0 mm" while it stayed wide open."""
+    c, cell, app = env
+    seeded(c, cell)
+    by_model(c, "B")
+    real, asked = cell.gripper_move, []
+
+    def flaky(width, force):
+        if width > 0.05:                                                     # opening
+            return real(width, force)
+        asked.append(width)
+        if len(asked) == 1:
+            raise CellError("gripper_move: failed, the gripper at 0.0 mm")
+        return real(width, force)
+    monkeypatch.setattr(cell, "gripper_move", flaky)
+    s = run_and_wait(c, 60, kind="step", end="B", step="grasp")
+    assert s["skill"]["result"] == "success" and len(asked) == 2 and "did not move" in log(app)
 
 
 def test_stop_while_the_model_drives(env):

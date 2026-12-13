@@ -176,7 +176,19 @@ class SkillContext:
 
     def gripper_grip(self) -> dict:
         self.check()
-        return self._guarded(lambda: self.cell.gripper_move(self.p.grip_width_mm / 1000.0, self.p.grip_force_n))
+        return self.close_gripper(self.p.grip_width_mm / 1000.0)
+
+    def close_gripper(self, width_m: float) -> dict:
+        """Closes; asked again when the cell reports a failure but the fingers are still open (seen on C-06)."""
+        for left in (2, 1, 0):
+            try:
+                return self._guarded(lambda: self.cell.gripper_move(width_m, self.p.grip_force_n))
+            except CellError as e:
+                self.check()
+                if not left or (self.cell.gripper_state().get("width") or 0.0) < 0.05:
+                    raise
+                self.event(f"the gripper did not move ({e}) → again", "recovery")
+                time.sleep(0.5)
 
     def event(self, text: str, kind: str = "info"):
         self.runner.event(text, kind)
@@ -226,7 +238,7 @@ def model_grasp(ctx: SkillContext, end: str, cfg: dict, server: str):
     mm, _ = grip.raw_offset(ctx.pose(f"start_{end}")["tcp_pose"], ctx.tcp())
     if mm > cfg["max_offset_mm"]:
         raise StepFailed(f"the model wants to close {mm:.0f} mm away from the plug")
-    ctx._guarded(lambda: ctx.cell.gripper_move(0.0, ctx.p.grip_force_n))
+    ctx.close_gripper(0.0)
     remember_grip(ctx, end, cfg)
 
 

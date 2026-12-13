@@ -147,3 +147,51 @@ def test_a_touch_on_the_way_up_ends_it_before_the_turn(monkeypatch):
 
 def test_the_start_positions_are_where_the_recordings_began():
     assert 1000 * rp.fingertips(start_b()) == pytest.approx([236.9, -566.3, 73.4], abs=1.0)
+
+
+def test_the_arm_has_arrived_when_the_model_says_close_twice():
+    here = np.array(start_b())
+    still, moving = np.tile(here, (16, 1)), np.array([here + [0, -0.006 * k, 0, 0, 0, 0] for k in range(16)])
+    opened, closed, later = np.zeros(16), np.ones(16), np.r_[np.zeros(9), np.ones(7)]
+    v = rp.CloseVote(0.4)
+    assert not v.arrived(opened, moving, here, 0.25)
+    assert not v.arrived(closed, still, here, 0.25) and v.arrived(closed, still, here, 0.25)
+    assert not v.arrived(opened, moving, here, 0.25) and v.votes == 0
+    for _ in range(4):
+        assert not v.arrived(later, moving, here, 0.25)          # still on the way down: it closes there, not here
+    assert not v.arrived(later, still, here, 0.25) and v.arrived(later, still, here, 0.25)
+
+
+def test_back_over_the_sc_plug_before_closing():
+    sc, sfp = "pick up the SC connector", "pull the SFP end out of its holder"
+    arm = Mover(start_b())
+    goal, moves = rp.fingertips(start_b()), []
+    arm.move_l = lambda pose, speed: moves.append((pose, speed))
+
+    def at(dx, dy):
+        arm.state = lambda: {"mode": "ready", "tcp_pose": [goal[0] + dx, goal[1] + dy, 0.019, 1.0, 0.0, 0.0, 0.0]}
+    at(-0.003, -0.008)                                                   # where the arm stood on 13 Dec
+    assert rp.over_the_plug(arm, arm, sfp, None) is None and not moves
+    assert rp.over_the_plug(arm, arm, sc, None) is None
+    (pose, speed), = moves
+    assert pose[:3] == pytest.approx([goal[0], goal[1], 0.019]) and pose[3:] == [1.0, 0.0, 0.0, 0.0] and speed == rp.SLIDE_SPEED
+    at(0, -0.025)
+    assert "beside" in rp.over_the_plug(arm, arm, sc, None) and len(moves) == 1
+
+
+def test_the_gripper_is_asked_again_when_it_stayed_open(monkeypatch, capsys):
+    monkeypatch.setattr(rp.time, "sleep", lambda s: None)
+
+    class Hand:
+        width, asked = 0.1, 0
+
+        def gripper_move(self, width, force):
+            self.asked += 1
+            if self.asked == 1:
+                raise RuntimeError("gripper_move: failed, the gripper at 0.0 mm")
+            self.width = 0.006
+
+        def gripper_state(self):
+            return {"width": self.width, "grip_detected": self.width < 0.05}
+    hand = Hand()
+    assert rp.close_gripper(hand, 20) and hand.asked == 2 and "something gripped" in capsys.readouterr().out

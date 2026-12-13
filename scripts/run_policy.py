@@ -47,7 +47,10 @@ JUMP_RAD = 0.7  # a target further from the arm than this is no motion the cell 
 MODEL_M = 0.01  # this file's arm against the real one
 CLOSE_ABOVE, OPEN_BELOW = 0.7, 0.3  # the gripper's action, 0 open .. 1 close; in between: as it is
 PRESS_S = 0.25  # the motor estimate must stay above --max-force this long: in good recordings it jumps to 75 N for 0.03 s
+NEAR_M = 0.004  # this close to where the model wants to close: the arm has arrived
 TOUCH_S = 0.08  # the same for the fingertip sensors, which measure
+ARRIVED = "the model wants to close the gripper here"
+SLIDE_MAX_MM, SLIDE_SPEED = 15, 0.01  # m/s
 PICKUP = Path(__file__).resolve().parents[1] / "configs" / "pickup.json"
 START_FROM_MM, START_SPEED, LIFT_SPEED = 90, 0.1, 0.02  # --go-to-start: only from above the plugs; rad/s, m/s
 LANGUAGE = "annotation.human.task_description"
@@ -244,6 +247,23 @@ class Lasting:
         return now - self.since >= self.seconds
 
 
+class CloseVote:
+    """Whether the arm has arrived: the model says "close" now, or in a moment without moving on, twice in a row."""
+
+    def __init__(self, every):
+        self.soon, self.votes = int(every / STEP_S), 0
+
+    def arrived(self, closing, targets, here, elapsed):
+        due = min(int(elapsed / STEP_S), HORIZON - 1)
+        first = next((k for k, c in enumerate(closing) if c > CLOSE_ABOVE), None)
+        if first is None or first - due > self.soon:
+            self.votes = 0
+            return False
+        near = np.linalg.norm(fingertips(targets[first]) - fingertips(here)) < NEAR_M
+        self.votes = self.votes + 1 if closing[due] > CLOSE_ABOVE or near else 0
+        return self.votes >= 2
+
+
 class Touch:
     """What the sensors in the fingertips measure (N), compared with the start. Only while the gripper is open."""
 
@@ -357,7 +377,7 @@ def drive(cell, guarded, eyes, model, args, caps, gripper, touch=None):
                       lambda: gripper is None or not gripper.closed)
         if guard.rest is None:
             print("WARNING: no force estimate from this arm, --max-force does nothing")
-        began, turns, slowest, said = time.monotonic(), 0, 0.0, []
+        began, turns, slowest, said, vote = time.monotonic(), 0, 0.0, [], CloseVote(args.every)
         while guard.why is None and time.monotonic() - began < args.seconds:
             seen = eyes.look()
             targets, closing = model(seen, args.task)
@@ -365,6 +385,10 @@ def drive(cell, guarded, eyes, model, args, caps, gripper, touch=None):
             if jump > JUMP_RAD:
                 return f"the model asked for a jump of {math.degrees(jump):.0f} deg"
             elapsed = time.monotonic() - seen["at"]
+            if args.stop_at_close and vote.arrived(closing, targets, seen["joints"], elapsed):
+                cell.servo([0.3], [list(cell.state()["position"])])
+                time.sleep(0.4)  # the arm comes to rest
+                return guard.why or ARRIVED
             times, positions, notes = safe_batch(targets, elapsed, seen["joints"], low, high, args.floor)
             if guard.why is not None:
                 break
@@ -375,7 +399,7 @@ def drive(cell, guarded, eyes, model, args, caps, gripper, touch=None):
             if notes != said:
                 print("; ".join(notes) or "free again")
                 said = notes
-            if gripper is not None:
+            if gripper is not None and not args.stop_at_close:
                 due = min(int(elapsed / STEP_S), HORIZON - 1)
                 gripper.want(closing[due])
             turns, slowest = turns + 1, max(slowest, elapsed)
@@ -430,6 +454,48 @@ def go_to_start(cell, guarded, end, touch):
         guard.done.set()
 
 
+def over_the_plug(cell, guarded, task, touch):
+    """Back over the recordings' gripping point, at this height. Only for plugs the recordings took straight from above:
+    there the model drifts sideways. Returns why it may not close, or None."""
+    entry = next((e for e in json.loads(PICKUP.read_text(encoding="utf-8")).values() if isinstance(e, dict) and e["task"] == task), {})
+    if not entry.get("straight_down"):
+        return None
+    pose = list(cell.state()["tcp_pose"])
+    goal = fingertips(entry["start_joints"])
+    off = 1000 * np.array([goal[0] - pose[0], goal[1] - pose[1]])
+    far = float(np.linalg.norm(off))
+    if far > SLIDE_MAX_MM:
+        return f"{far:.0f} mm beside the recordings' gripping point, at most {SLIDE_MAX_MM} are corrected"
+    if far < 1:
+        return None
+    print(f"the model drifted {far:.0f} mm sideways: back by X {off[0]:+.0f}  Y {off[1]:+.0f} mm, slowly")
+    guard = Guard(guarded, None, math.inf, touch)
+    try:
+        cell.move_l([float(goal[0]), float(goal[1]), *pose[2:]], speed=SLIDE_SPEED)
+    except Exception as error:
+        return guard.why or str(error)
+    finally:
+        guard.done.set()
+    return guard.why
+
+
+def close_gripper(cell, force):
+    """Closes and says what it holds. Asks again when the fingers stayed open (seen on C-06: "failed, ... at 0.0 mm")."""
+    for attempt in (1, 2, 3):
+        try:
+            cell.gripper_move(0.0, force)
+        except Exception as error:
+            print(f"try {attempt}: {error}")
+        time.sleep(0.5)
+        fingers = cell.gripper_state()
+        if fingers["width"] < 0.05:
+            break
+    width = 1000 * fingers["width"]
+    held = fingers["grip_detected"] and width > 2
+    print(f"fingers {width:.1f} mm apart: " + ("something gripped" if held else "STILL OPEN" if width > 50 else "nothing between them"))
+    return held
+
+
 def turn_to_start(cell, guard, here, goal):
     """The second part, from above the plugs: every joint to its start."""
     path = [1000 * fingertips(here + f * (goal - here)) for f in np.linspace(0, 1, 21)]
@@ -462,6 +528,7 @@ def main():
     parser.add_argument("--force", type=float, default=10.0, help="grip force, N")
     parser.add_argument("--image-size", type=int, nargs=2, default=[640, 480], help="the dataset's width and height")
     parser.add_argument("--go-to-start", choices=["A", "B"], help="first go where the recordings began: A SFP, B SC")
+    parser.add_argument("--stop-at-close", action="store_true", help="stand still where the model wants to close; then close, unless --no-gripper")
     parser.add_argument("--no-gripper", action="store_true", help="never move the gripper")
     parser.add_argument("--dry-run", action="store_true", help="ask the model three times, move nothing")
     args = parser.parse_args()
@@ -523,7 +590,18 @@ def main():
     if not touch.zero():
         print("WARNING: the fingertip sensors don't answer, only the rough motor estimate stops the arm")
         touch = None
-    print("ended:", drive(cell, guarded, eyes, model, args, caps, gripper, touch))
+    why = drive(cell, guarded, eyes, model, args, caps, gripper, touch)
+    print("ended:", why)
+    x, y, z = (1000 * v for v in cell.state()["tcp_pose"][:3])
+    print(f"fingertips now at X {x:.0f}  Y {y:.0f}  Z {z:.0f} mm")
+    if why != ARRIVED:
+        return
+    problem = over_the_plug(cell, guarded, args.task, touch)
+    if problem:
+        raise SystemExit(f"not closing: {problem}")
+    if gripper is not None:
+        print("closing the gripper, the arm stands still")
+        close_gripper(cell, args.force)
 
 
 if __name__ == "__main__":

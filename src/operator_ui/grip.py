@@ -9,7 +9,7 @@ The plug always starts in the same holder, so the arm's pose at the moment of gr
 corrected() turns every pose taught with the plug in hand into the pose that brings the plug to the same place now.
 
 Two parallel flat pads centre the plug between them, whatever the arm's position was. So a difference along the closing
-direction (the tool's x axis) or a tilt against the pads is gone after gripping and is left out. What stays: the plug
+direction (the tool's y axis in the cell's tcp_pose, seen on the overhead camera) or a tilt against the pads is gone after gripping and is left out. What stays: the plug
 further in or out, further up or down, and turned about the closing direction.
 
 Only right while the holder and the port stay where they were taught, and when the plug did not slip.
@@ -47,9 +47,9 @@ def angle_deg(q) -> float:
 def plug_shift(taught, now):
     """Where the plug sits in the gripper now, compared with the taught grip (a pose in the tool's frame)."""
     e = compose(inverse(now), taught)
-    n = math.hypot(e[3], e[6])
-    turn = [e[3] / n, 0.0, 0.0, e[6] / n] if n > 1e-9 else [0.0, 0.0, 0.0, 1.0]
-    return [0.0, e[1], e[2], *turn]
+    n = math.hypot(e[4], e[6])
+    turn = [0.0, e[4] / n, 0.0, e[6] / n] if n > 1e-9 else [0.0, 0.0, 0.0, 1.0]
+    return [e[0], 0.0, e[2], *turn]
 
 
 def raw_offset(taught, now) -> tuple[float, float]:
@@ -64,5 +64,5 @@ def corrected(pose, shift):
 
 
 def describe(shift) -> str:
-    return (f"plug sits {shift[1] * 1000:+.1f} mm sideways, {shift[2] * 1000:+.1f} mm in/out, "
-            f"turned {math.degrees(2 * math.atan2(shift[3], shift[6])):+.1f}° compared with the taught grip")
+    return (f"plug sits {shift[0] * 1000:+.1f} mm sideways, {shift[2] * 1000:+.1f} mm in/out, "
+            f"turned {math.degrees(2 * math.atan2(shift[4], shift[6])):+.1f}° compared with the taught grip")
