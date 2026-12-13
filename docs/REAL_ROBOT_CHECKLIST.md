@@ -111,7 +111,7 @@ Watch the step chips and the events list. After each step: was it right? If not 
 ## 9 · Full run (10 min)
 
 - [ ] **All steps, end A**, then **All steps, end B** (Skills tab).
-- [ ] Then **▶ Demo** → **Start** → full run. E-stop person ready the whole time.
+- [ ] Then **Skills** → **▶ Full run (A then B)**. E-stop person ready the whole time.
 - [ ] At least **3 full runs**. Log tab: tries, successes, recoveries, mean cycle time.
 - [ ] One run with a deliberate STOP in the middle → Recover → next run works.
 

@@ -116,7 +116,6 @@ function render() {
   renderLog();
   renderSkills();
   renderRecord();
-  renderDemo();
   tintReasons();
   drawPlots();
   if (S.last_error && S.last_error.time !== render.lastErrT) {
@@ -183,7 +182,13 @@ function renderTop() {
 
   // ---- the action needed now sits next to the state (no extra banner row)
   const drv = L.you_are_driver;
-  $("banner-recover").classList.toggle("hidden", !(drv && (st.code === "estop" || st.code === "protective_stop")));
+  // Recover also while the motors are off: a controller fault (e.g. from the gripper) keeps the arm "disabled"
+  // even after Enable, and only clearing the error helps. There it is the secondary button, next to Enable.
+  const stopped = st.code === "estop" || st.code === "protective_stop";
+  $("banner-recover").classList.toggle("hidden", !(drv && (stopped || st.code === "disabled")));
+  $("banner-recover").classList.toggle("danger", stopped);
+  $("banner-recover").classList.toggle("ghost", !stopped);
+  $("banner-recover").title = stopped ? "" : "Motors stay off after Enable? Clear the robot's error first.";
   $("banner-enable").classList.toggle("hidden", !(drv && st.code === "disabled"));
   $("banner-freedrive-off").classList.toggle("hidden", !(drv && st.code === "freedrive"));
 
@@ -385,7 +390,7 @@ function renderLog() {
   setHtml($("try-rows"), rows);
 }
 
-// ------------------------------------------------------------------ skills, record, demo
+// ------------------------------------------------------------------ skills, record
 const STEP_LABEL = { locate: "Locating", grasp: "Grasping", extract: "Pulling out", transfer: "Moving to port",
                      align: "Aligning", insert: "Inserting", verify: "Verifying" };
 let skEnd = "A";
@@ -501,26 +506,6 @@ function renderRecord() {
   const L = R.last;
   $("rec-last").textContent = L ? `Last episode: ${L.episode || "?"} · ${fmt(L.seconds, 0)} s · ${L.kept === false ? "discarded" : (L.outcome || "kept")}`
     + (R.upload_queue ? ` · uploads queued: ${R.upload_queue}` : "") : (R.free_gb ? `${fmt(R.free_gb, 0)} GB free on the cell` : "");
-}
-
-function renderDemo() {
-  const sk = S.skill || {};
-  const ct = currentText(sk);
-  $("demo-step").textContent = ct.big;
-  $("demo-step").className = "demo-step " + (sk.running ? "run" : sk.result || (ct.level && ct.level !== "green" ? `lvl-${ct.level}` : ""));
-  $("demo-sub").textContent = ct.sub;
-  setHtml($("demo-chips"), traceHtml(sk.plan));
-  setHtml($("demo-events"), eventsHtml((sk.events || []).filter((e) => e.kind !== "info").slice(-4), ""));
-  const c = S.counters || {};
-  $$(".d-tries").forEach((e) => (e.textContent = c.tries ?? 0));
-  $$(".d-succ").forEach((e) => (e.textContent = c.successes ?? 0));
-  $$(".d-rec").forEach((e) => (e.textContent = (c.recoveries ?? 0) + (c.retries ?? 0)));
-  $$(".d-cycle").forEach((e) => (e.textContent = c.mean_cycle_s == null ? "–" : fmt(c.mean_cycle_s)));
-  $$(".stats-src").forEach((e) => (e.textContent = statsSource(c)));
-  const reason = motionBlock();
-  setDisabled([$("demo-start")], reason);
-  $("demo-start").textContent = sk.running ? "Running…" : "▶ Start";
-  $("demo-reason").textContent = sk.running ? "" : (reason || "");
 }
 
 // ------------------------------------------------------------------ plots (canvas, no library)
@@ -669,7 +654,6 @@ $("jog-panel").querySelector("h3").addEventListener("click", () => {
 });
 function showTab(name) {
   placeSharedPanels(name);
-  document.body.classList.toggle("demo-mode", name === "demo");
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
   $$("main.screen").forEach((m) => m.classList.toggle("hidden", m.id !== `screen-${name}`));
   localStorage.setItem("c06_tab", name);
@@ -753,6 +737,12 @@ async function recoverWizard() {
       if (!en) return;
       if (!(await api("/api/enable", { on: true }))) return;
       await waitFor(() => S && S.status.code !== "disabled" && !S.busy, 8000);
+    }
+    if (S.status.code === "disabled") {
+      await modal("Still off", steps(2, 2) + `<p>The error was cleared but the motors <b>stay off</b>. The robot has a fault
+        the cell API cannot clear (often the gripper / tool). At the cell: look up the error in UFactory Studio and clear it,
+        or switch the tool power off and on, then Enable again.</p>`, [{ label: "OK", value: true, cls: "primary" }]);
+      return;
     }
     await modal("Ready", steps(3, 3) + `<p>Robot status: <b>${esc(S.status.text)}</b>.</p>`,
       [{ label: "OK", value: true, cls: "primary" }]);
@@ -914,7 +904,7 @@ $("pose-rows").addEventListener("click", async (e) => {
   }
 });
 
-// ------------------------------------------------------------------ actions: skills, record, demo
+// ------------------------------------------------------------------ actions: skills, record
 segment("#sk-end", (v) => (skEnd = v));
 $$("#sk-pick button").forEach((b) => (b.onclick = () => api("/api/skills/pickup", { end: skEnd, model: b.dataset.v === "1" })));
 async function runSkill(kind, step) {
@@ -927,8 +917,6 @@ async function runSkill(kind, step) {
 $("sk-steps").addEventListener("click", (e) => { const b = e.target.closest(".sk-step"); if (b && !b.disabled) runSkill("step", b.dataset.step); });
 $("sk-end-all").onclick = () => runSkill("end");
 $("sk-full").onclick = () => runSkill("full");
-$("demo-start").onclick = () => runSkill("full");
-$("demo-exit").onclick = (e) => { e.preventDefault(); showTab("cell"); };
 
 $("jog-on").onclick = async () => {
   const yes = await modal("Teleop ON?", "<p>The SpaceMouse / gamepad at the cell will move the arm. The UI's own motion buttons pause until teleop is off. STOP still works.</p>",
@@ -999,4 +987,5 @@ window.c06 = { status: () => S, api, toast, motionBlock, driverBlock };
 // ------------------------------------------------------------------ start
 connectWs();
 setInterval(camLoop, 333);
-showTab(localStorage.getItem("c06_tab") || "cell");
+const savedTab = localStorage.getItem("c06_tab");
+showTab(savedTab && $(`screen-${savedTab}`) ? savedTab : "cell");
