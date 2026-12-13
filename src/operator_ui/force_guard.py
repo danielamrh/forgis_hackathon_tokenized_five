@@ -6,6 +6,9 @@ How it works
 - While the UI moves the arm, the force is read ~25x per second. Above the limit for TRIP_S -> cell.stop().
   Above WARN_AT of the limit -> yellow, nothing is stopped.
 - Limits are per step (configs/limits.json, "force_stop_n"): an insert may push less than an extract may pull.
+- MEASURED push/pull (RG2-FT fingertips, when available): its own two limits (push_stop_n / pull_stop_n), checked
+  in the same loop during every motion. Above one for TRIP_S -> the same stop. This is the accurate guard for the
+  gripped part; the motor-current estimate stays as the backup (it also sees the arm body).
 - The path of the current motion is remembered, so a skill can back off the way it came (any direction).
 
 What it does NOT do
@@ -28,11 +31,17 @@ FREE_N = 5.0             # below this a skill step may take a new zero by itself
 ESCAPE_MARGIN_N = 5.0    # a motion that STARTS above the limit may go on unless it adds this much: needed to back out
 PERIOD_S = 0.04
 MIN_LIMIT_N, MAX_LIMIT_N = 5.0, 60.0
+PP_MIN_N, PP_MAX_N = 5.0, 50.0   # editable range of the measured push / pull limits
 
 
 class ForceGuard:
-    def __init__(self, limits: dict, read_state, force_vector, stop, on_trip):
+    def __init__(self, limits: dict, read_state, force_vector, stop, on_trip, measured=None, pp_limits=None):
         self.limits = limits                # {"default": 30, "insert": 15, ...}: shared with Limits, saved there
+        self._measured = measured           # () -> measured push(+)/pull(-) in N, or None (no fingertip data)
+        self.pp_limits = pp_limits          # object with push_stop_n / pull_stop_n (the Limits)
+        self.pp: float | None = None
+        self._pp_over: list[float] = []
+        self._start_pp = 0.0
         self._read_state, self._force_vector = read_state, force_vector
         self._stop, self._on_trip = stop, on_trip
         self._lock = threading.RLock()      # held during a trip INCLUDING the stop call, see take_trip()
@@ -83,6 +92,8 @@ class ForceGuard:
             pose = st.get("tcp_pose")
             if pose and (not self._path or math.dist(pose[:3], self._path[-1][:3]) > 0.0002):
                 self._path.append(list(pose))
+            if self._check_measured():
+                return
             limit = self.limit()
             backing_out = self._start_contact > limit and self.contact <= self._start_contact + ESCAPE_MARGIN_N
             if self.contact <= limit or backing_out:
@@ -93,15 +104,51 @@ class ForceGuard:
             if len(self._over) >= TRIP_SAMPLES and now - self._over[0] >= TRIP_S:
                 self.fire()
 
-    def fire(self, contact: float | None = None) -> None:
-        """Stop the arm now and remember why. Also used by a skill that measured the force itself."""
+    def read_measured(self) -> float | None:
+        if not self._measured:
+            return None
+        try:
+            v = self._measured()
+        except Exception:  # noqa: BLE001
+            v = None
+        return None if v is None or math.isnan(v) else float(v)
+
+    def _check_measured(self) -> bool:
+        """Measured push/pull against its own limits. True = it stopped the arm."""
+        if not self.pp_limits:
+            return False
+        v = self.pp = self.read_measured()
+        if v is None:
+            self._pp_over = []
+            return False
+        if v >= 0:
+            kind, lim, mag, start = "push", float(self.pp_limits.push_stop_n), v, max(0.0, self._start_pp)
+        else:
+            kind, lim, mag, start = "pull", float(self.pp_limits.pull_stop_n), -v, max(0.0, -self._start_pp)
+        backing_out = start > lim and mag <= start + ESCAPE_MARGIN_N   # started above it: may move away from it
+        if mag <= lim or backing_out:
+            self._pp_over = []
+            return False
+        now = time.monotonic()
+        self._pp_over.append(now)
+        if len(self._pp_over) >= TRIP_SAMPLES and now - self._pp_over[0] >= TRIP_S:
+            self.fire(kind=kind, value=mag, limit=lim)
+            return True
+        return False
+
+    def fire(self, contact: float | None = None, kind: str = "contact", value: float | None = None,
+             limit: float | None = None) -> None:
+        """Stop the arm now and remember why. Also used by a skill that measured the force itself.
+        kind: "contact" (motor-current estimate) or "push" / "pull" (measured at the fingertips)."""
         with self._lock:
             if self.trip:
                 return
-            limit = self.limit()
-            self.contact = self.contact if contact is None else contact
+            if kind == "contact":
+                limit = self.limit()
+                self.contact = self.contact if contact is None else contact
+                value = self.contact or 0.0
             self.trips += 1
-            self.trip = {"contact_n": round(self.contact or 0.0, 1), "limit_n": limit, "step": self.step,
+            self.trip = {"contact_n": round(value or 0.0, 1), "limit_n": limit, "step": self.step, "kind": kind,
                          "time": time.time(), "stopped": False}
             self.last_trip = self.trip
             for _ in range(3):
@@ -138,7 +185,9 @@ class ForceGuard:
             self.step = step
             self.trip = None
             self._over = []
+            self._pp_over = []
             self._start_contact = self.contact or 0.0
+            self._start_pp = self.read_measured() or 0.0
             if new_path:
                 self._path = []
             self.armed = True
@@ -170,6 +219,9 @@ class ForceGuard:
     # ----- display
     @staticmethod
     def text(trip: dict) -> str:
+        kind = trip.get("kind", "contact")
+        if kind in ("push", "pull"):
+            return f"force limit: {kind} {trip['contact_n']:.0f} N measured (max {trip['limit_n']:.0f} N)"
         return f"force limit {trip['contact_n']:.0f} N (max {trip['limit_n']:.0f} N)"
 
     def status(self) -> dict:
@@ -178,6 +230,9 @@ class ForceGuard:
         t = self.last_trip
         return {"contact_n": None if c is None else round(c, 1), "limit_n": limit, "warn_n": round(WARN_AT * limit, 1),
                 "level": level, "step": self.step, "armed": self.armed, "trips": self.trips,
+                "pp_limits": None if not self.pp_limits else {"push": float(self.pp_limits.push_stop_n),
+                                                               "pull": float(self.pp_limits.pull_stop_n)},
+                "pp_active": self.pp_limits is not None and self.read_measured() is not None,
                 "limits": {k: self.limit(k) for k in self.limits},
                 "last_trip": t and {**t, "text": self.text(t), "age_s": round(time.time() - t["time"], 1)}}
 

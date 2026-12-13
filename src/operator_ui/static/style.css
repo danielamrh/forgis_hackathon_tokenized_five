@@ -399,3 +399,36 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 .vis-cal-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 6px; font-size: 13px; }
 .vis-picking-row { background: #eaf1ff; border: 1px solid #b9cdf6; border-radius: 6px; padding: 6px 10px; margin-bottom: 8px;
   display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+
+/* --- push/pull: fixed 0-50 N scale, draggable stop limits --- */
+.pp-bar { position: relative; overflow: visible; }
+.pp-over { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, rgba(208,49,45,.10) 0 6px, rgba(208,49,45,.18) 6px 12px); }
+.pp-over.l { left: 0; } .pp-over.r { right: 0; }
+.pp-lim { position: absolute; top: -6px; bottom: -6px; width: 14px; margin-left: -7px; cursor: ew-resize; z-index: 3; touch-action: none; }
+.pp-lim::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; width: 3px; background: #d0312d; border-radius: 2px; }
+.pp-lim b { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 700; color: #fff;
+  background: #d0312d; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+.pp-lim.locked { cursor: not-allowed; }
+.pp-lim:hover::before { width: 5px; left: 5px; }
+.pp-ticks { position: relative; height: 18px; margin-top: 2px; }
+.pp-tick { position: absolute; top: 0; width: 1px; height: 4px; background: #b8bec6; }
+.pp-tick.major { height: 7px; background: #8a929c; }
+.pp-tick i { position: absolute; top: 7px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 10.5px; color: var(--muted); }
+.pp-over-txt { color: #d0312d !important; }
+.pp-head .pp-word small { font-size: 12.5px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+.pp-limits { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.pp-limits input { width: 54px; padding: 3px 4px; border: 1px solid #c4cad2; border-radius: 6px; }
+.pp-lim-state { font-size: 12px; margin-top: 2px; }
+.pp-head { margin-top: 14px; }
+/* --- force history table --- */
+.fh-controls select { padding: 4px; border: 1px solid #c4cad2; border-radius: 6px; background: #fff; }
+.fh-wrap { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.fh-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.fh-table th { position: sticky; top: 0; background: #f4f5f7; text-align: left; font-weight: 600; color: var(--muted); padding: 4px 8px; }
+.fh-table td { padding: 3px 8px; border-top: 1px solid #eef0f3; white-space: nowrap; }
+.fh-table td.num { text-align: right; font-family: ui-monospace, Consolas, monospace; }
+.fh-table td.push { color: #2563eb; } .fh-table td.pull { color: #e8590c; }
+.fh-table tr.fh-ev td { background: #fff8e6; }
+.fh-table tr.fh-stop td { background: #fde8e8; color: #8a1c1a; font-weight: 600; }
+.fh-table td.ev { white-space: normal; }
+.pp-gauge .pp-bar { margin-top: 24px; }   /* room for the red limit badges above the bar */

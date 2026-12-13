@@ -137,3 +137,53 @@ def test_no_auto_zero_while_the_fingertips_feel_a_pull(env):
     wait(lambda: guard(c)["trips"] >= 1)
     wait(lambda: not status(c)["busy"])
     assert not any(a["action"] == "force zero (auto)" for a in status(c)["actions"])
+
+
+# ---------------------------------------------------------------- measured push / pull limits (fingertips)
+def test_measured_pull_limit_stops_a_jog_before_the_estimate_does(env):
+    c, cell, _ = env
+    cell.snag_n_per_mm = 3.0
+    ready(c)
+    wait(lambda: status(c)["fingertip"]["available"])
+    c.post("/api/fingertip/zero", json={"client": "A"})
+    r = c.post("/api/force/pplimits", json={"client": "A", "push": 10, "pull": 10})
+    assert r.status_code == 200 and r.json()["result"] == {"push": 10.0, "pull": 10.0}
+    cell.inject("cable_stuck")
+    c.post("/api/jog", json={"client": "A", "axis": "x", "step": 10, "speed": 0.01})
+    wait(lambda: status(c)["last_error"])
+    s = status(c)
+    t = s["force_guard"]["last_trip"]
+    assert t["kind"] in ("push", "pull") and t["limit_n"] == 10.0, t        # the measured limit, not the 30 N estimate
+    assert "measured" in s["last_error"]["text"]
+    assert 10 <= t["contact_n"] < 25
+
+
+def test_pp_limits_are_checked_saved_and_driver_only(env):
+    c, cell, _ = env
+    assert c.post("/api/force/pplimits", json={"client": "B", "push": 20, "pull": 30}).status_code == 403
+    ready(c)
+    for bad in ({"push": 2, "pull": 30}, {"push": 20, "pull": 80}, {"push": "x", "pull": 30}):
+        assert c.post("/api/force/pplimits", json={"client": "A", **bad}).status_code == 409, bad
+    assert c.post("/api/force/pplimits", json={"client": "A", "push": 12, "pull": 33}).status_code == 200
+    g = status(c)["force_guard"]
+    assert g["pp_limits"] == {"push": 12.0, "pull": 33.0}
+    import json
+    saved = json.loads((c.tmp / "limits.json").read_text())
+    assert saved["push_stop_n"] == 12.0 and saved["pull_stop_n"] == 33.0
+
+
+def test_force_history_rows_events_and_day_file(env):
+    c, cell, _ = env
+    ready(c)
+    time.sleep(2.3)
+    r = c.get("/api/force/history?since=0").json()
+    assert len(r["rows"]) >= 2 and {"time", "push_pull_n", "grip_n", "contact_n", "gripper_mm", "action", "event"} <= set(r["rows"][0])
+    last = r["rows"][-1]["t"]
+    c.post("/api/force/pplimits", json={"client": "A", "push": 14, "pull": 35})
+    new = c.get(f"/api/force/history?since={last}").json()["rows"]
+    assert any("push 14 N" in (x["event"] or "") for x in new)                 # the change is an event row
+    assert r["today"] in r["days"]
+    past = c.get(f"/api/force/history?day={r['today']}").json()["rows"]
+    assert len(past) >= 3
+    assert c.get(f"/api/force/history.csv?day={r['today']}").status_code == 200
+    assert c.get("/api/force/history.csv?day=../../x").status_code == 404     # no path tricks

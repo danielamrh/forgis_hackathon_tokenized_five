@@ -133,7 +133,9 @@ class RobotService:
         self.poses = PoseStore(poses_file(settings.mock))
         self.tries = TryLog(tries_file(settings.mock))
         self._busy_label_override: str | None = None   # the skill runner shows its current step here
-        self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip)
+        # measured push/pull (fingertips, set up below) gets its own two stop limits in the same guard
+        self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip,
+                                measured=self._measured_push_pull, pp_limits=self.lim)
         self.skills = SkillRunner(self)
         # measured fingertip push/pull (RG2-FT pads), read-only from the cell's Foxglove bridge (or the mock)
         self.fingertip = FingertipFT(fingertip_file(settings.mock))
@@ -151,6 +153,9 @@ class RobotService:
         self._rec: dict = {}
         self._jog: dict = {}
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        from .force_history import ForceHistory
+        # 1 row/s + events, data/logs/force_YYYYMMDD.csv (mock in data/logs/mock/: simulated rows never mix with real ones)
+        self.history = ForceHistory(LOG_DIR / "mock" if settings.mock else LOG_DIR, self._history_sample)
         self._log_path = LOG_DIR / f"actions_{datetime.now():%Y%m%d}.csv"
         threading.Thread(target=self._poll_state, name="state", daemon=True).start()
         for cam in settings.cameras:  # one thread per camera: a slow one (cam2, 1920x1200) must not slow the others
@@ -371,6 +376,9 @@ class RobotService:
     def log(self, who: str, action: str, result: str, details: str = "") -> None:
         row = {"time": datetime.now().strftime("%H:%M:%S"), "who": who, "action": action, "result": result}
         self.actions.append(row)
+        h = getattr(self, "history", None)
+        if h and (action.startswith("force") or "push/pull" in action or action == "zero force"):
+            h.event(f"{action}: {result}" + (f" ({who})" if who not in ("system", "force guard") else ""))
         new = not self._log_path.exists()
         with self._log_path.open("a", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
@@ -460,6 +468,37 @@ class RobotService:
         if trip:
             raise CellError(ForceGuard.text(trip))
         return res
+
+    # ------------------------------------------------------------------ measured push/pull limits + history
+    def _measured_push_pull(self) -> float | None:
+        ft = getattr(self, "fingertip", None)
+        return ft.push_pull() if ft is not None and ft.available() else None
+
+    def _history_sample(self) -> dict:
+        ft, g = self.fingertip, self._gripper or {}
+        ok = ft.available()
+        pp, grip = (ft.push_pull(), ft.grip()) if ok else (None, None)
+        w = g.get("width")
+        return {"push_pull_n": None if pp is None else round(pp, 1), "grip_n": None if grip is None else round(grip, 1),
+                "contact_n": None if self.guard.contact is None else round(self.guard.contact, 1),
+                "gripper_mm": round(w * 1000, 1) if isinstance(w, (int, float)) else None,
+                "action": self.busy or ("teleop" if self.jog_on else "")}
+
+    def set_pp_limits(self, who: str, push, pull) -> dict:
+        from .force_guard import PP_MAX_N, PP_MIN_N
+        try:
+            push, pull = float(push), float(pull)
+        except (TypeError, ValueError):
+            raise Refused("Give both limits in N.")
+        for name, v in (("Push", push), ("Pull", pull)):
+            if not PP_MIN_N <= v <= PP_MAX_N:    # also refuses nan
+                raise Refused(f"{name} limit must be {PP_MIN_N:.0f} to {PP_MAX_N:.0f} N.")
+        if self._busy:
+            raise Refused(f"Robot is busy: {self.busy}. Change the limits when it has stopped.")
+        self.lim.push_stop_n, self.lim.pull_stop_n = round(push, 1), round(pull, 1)
+        self.lim.save()
+        self.log(who, "force limits push/pull", f"push {push:.0f} N, pull {pull:.0f} N")
+        return {"push": self.lim.push_stop_n, "pull": self.lim.pull_stop_n}
 
     def zero_force(self, who: str) -> None:
         """Current force = zero. Sends nothing to the robot, so it also works in monitor mode."""
@@ -838,6 +877,7 @@ class RobotService:
                 pass
         self._running = False
         self.guard.shutdown()
+        self.history.shutdown()
         if self.vision:
             self.vision.shutdown()
         self.fingertip.shutdown()

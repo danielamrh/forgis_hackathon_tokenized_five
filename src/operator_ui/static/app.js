@@ -307,8 +307,75 @@ function renderTeach() {
   $("goto-reason").textContent = (S.poses || []).length ? (gotoReason || "") : "";
 }
 
-// Measured push (+) / pull (-) from the RG2-FT fingertips: a bar with zero in the middle.
-const PP_SCALE_MIN = 20;  // N at the ends of the bar (grows if the force gets bigger)
+// Measured push (+) / pull (-) from the RG2-FT fingertips: a fixed 0-50 N scale to each side (ticks every 5 N),
+// with the two editable STOP limits as draggable markers (push right, pull left). The DOM is built once per card
+// and then only updated, so a marker can be dragged while the 10 Hz status keeps coming.
+const PP_RANGE = 50;                       // N at each end of the bar
+const ppPct = (v) => 50 + (Math.max(-PP_RANGE, Math.min(PP_RANGE, v)) / PP_RANGE) * 50;   // -50..+50 N -> 0..100 %
+let ppEdit = null;                         // {push, pull} while dragging or typing (not yet saved)
+function ppTicksHtml() {
+  let h = "";
+  for (let v = -PP_RANGE; v <= PP_RANGE; v += 5) {
+    const major = v % 10 === 0;
+    h += `<span class="pp-tick${major ? " major" : ""}" style="left:${ppPct(v)}%">${major ? `<i>${Math.abs(v)}</i>` : ""}</span>`;
+  }
+  return h;
+}
+function buildPushPull(el) {
+  el.innerHTML = `<div class="pp-head"><b class="pp-word"></b><span class="fchips"></span></div>`
+    + `<div class="pp-bar"><span class="pp-label l">◀ pull</span><span class="pp-label r">push ▶</span>`
+    + `<div class="pp-over l"></div><div class="pp-over r"></div>`
+    + `<div class="pp-fill"></div><span class="pp-zero"></span>`
+    + `<span class="pp-lim pull" data-kind="pull" title="Pull stop limit: drag (needs control)"><b></b></span>`
+    + `<span class="pp-lim push" data-kind="push" title="Push stop limit: drag (needs control)"><b></b></span></div>`
+    + `<div class="pp-ticks">${ppTicksHtml()}</div>`
+    + `<div class="pp-foot muted"><span>pull N</span><span class="pp-peaks"></span><span>push N</span></div>`
+    + `<div class="row pp-actions"><button class="btn small pp-zero-btn" title="Part held, not pushed or pulled">Zero push/pull</button>`
+    + `<button class="btn small pp-cal-btn" title="Grip the cable, then pull it by hand for 3 s">Calibrate direction…</button>`
+    + `<button class="btn small pp-flip-btn" title="A push shows as pull (or the other way round): invert">Flip push ⇄ pull</button>`
+    + `<span class="pp-limits"><span class="muted">Stop at</span> push <input type="number" class="pp-in" data-kind="push" min="5" max="50" step="1">`
+    + ` pull <input type="number" class="pp-in" data-kind="pull" min="5" max="50" step="1"> <i>N</i>`
+    + ` <button class="btn small pp-lim-set">Set</button></span></div>`
+    + `<div class="pp-lim-state muted"></div>`;
+  el.dataset.built = "1";
+  // drag a limit marker
+  el.querySelectorAll(".pp-lim").forEach((m) => m.addEventListener("pointerdown", (e) => {
+    if (driverBlock()) { toast(driverBlock(), true); return; }
+    e.preventDefault();
+    m.setPointerCapture(e.pointerId);
+    const bar = el.querySelector(".pp-bar");
+    const lim = (S.force_guard && S.force_guard.pp_limits) || { push: 15, pull: 40 };
+    ppEdit = ppEdit || { ...lim };
+    const move = (ev) => {
+      const b = bar.getBoundingClientRect();
+      const v = ((ev.clientX - b.left) / b.width) * 2 * PP_RANGE - PP_RANGE;
+      const n = Math.round(Math.max(5, Math.min(PP_RANGE, m.dataset.kind === "push" ? v : -v)));
+      ppEdit[m.dataset.kind] = n;
+      renderPushPull();
+    };
+    const up = () => { m.removeEventListener("pointermove", move); m.removeEventListener("pointerup", up); savePPLimits(); };
+    m.addEventListener("pointermove", move);
+    m.addEventListener("pointerup", up);
+  }));
+  el.querySelectorAll(".pp-in").forEach((inp) => {
+    inp.addEventListener("input", () => {
+      const lim = (S.force_guard && S.force_guard.pp_limits) || { push: 15, pull: 40 };
+      ppEdit = ppEdit || { ...lim };
+      ppEdit[inp.dataset.kind] = +inp.value;
+      renderPushPull();
+    });
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") savePPLimits(); });
+  });
+  el.querySelector(".pp-lim-set").onclick = savePPLimits;
+}
+async function savePPLimits() {
+  if (!ppEdit) return;
+  const want = { ...ppEdit };
+  const r = await api("/api/force/pplimits", want);
+  ppEdit = null;
+  if (r) toast(`Stop limits: push ${r.result.push} N · pull ${r.result.pull} N (measured)`);
+  renderPushPull();
+}
 function renderPushPull() {
   const ft = S.fingertip;
   if (!ft) return;
@@ -317,31 +384,52 @@ function renderPushPull() {
     const b = document.querySelector('.plot-kind button[data-v="pushpull"]');
     if (b) b.click();
   }
-  let html;
-  if (!ft.available) {
-    html = `<div class="pp-head"><b>Push / Pull</b><span class="muted">fingertip sensors: ${esc(ft.error || "not available")}</span></div>`;
-  } else {
+  const g = S.force_guard || {};
+  const lim = ppEdit || g.pp_limits || { push: 15, pull: 40 };
+  const pushes = hist.map((h) => h.pp ?? 0);
+  const pk = { push: Math.max(0, ...pushes), pull: Math.min(0, ...pushes) };
+  const canEdit = !driverBlock();
+  $$(".pp-gauge").forEach((el) => {
+    if (!ft.available) {
+      el.dataset.built = "";
+      setHtml(el, `<div class="pp-head"><b>Push / Pull</b><span class="muted">fingertip sensors: ${esc(ft.error || "not available")} · push/pull stop limits inactive</span></div>`);
+      return;
+    }
+    if (!el.dataset.built) { el.dataset.html = ""; buildPushPull(el); }
     const v = ft.push_pull_n ?? 0;
-    const recent = hist.map((h) => Math.abs(h.pp ?? 0));
-    const scale = Math.max(PP_SCALE_MIN, Math.ceil(Math.max(0, ...recent) / 10) * 10);
-    const half = Math.min(50, (50 * Math.abs(v)) / scale);
     const dir = Math.abs(v) < 0.5 ? "none" : v > 0 ? "push" : "pull";
-    const word = dir === "none" ? `${fmt(Math.abs(v), 1)} N <small>no push / pull</small>` : dir === "push" ? `PUSH ${fmt(v, 1)} N` : `PULL ${fmt(-v, 1)} N`;
-    const fill = dir === "push" ? `left:50%;width:${half}%` : `left:${50 - half}%;width:${half}%`;
-    const pushes = hist.map((h) => h.pp ?? 0);
-    const pk = { push: Math.max(0, ...pushes), pull: Math.min(0, ...pushes) };
+    const over = (dir === "push" && v > lim.push) || (dir === "pull" && -v > lim.pull);
+    const word = el.querySelector(".pp-word");
+    word.className = `pp-word pp-${dir}${over ? " pp-over-txt" : ""}`;
+    word.innerHTML = dir === "none" ? `${fmt(Math.abs(v), 1)} N <small>no push / pull</small>`
+      : `${dir === "push" ? "PUSH" : "PULL"} ${fmt(Math.abs(v), 1)} N <small>of ${dir === "push" ? lim.push : lim.pull} N stop</small>`;
     const chips = `<span class="fchip ok">measured</span>`
       + (ft.calibrated ? "" : `<span class="fchip warn" title="Calibrate direction: grip the cable and pull it by hand">direction not calibrated</span>`)
       + (ft.zeroed ? "" : `<span class="fchip warn" title="Zero push/pull while the part is held still">not zeroed</span>`);
-    html = `<div class="pp-head"><b class="pp-${dir}">${word}</b><span class="fchips">${chips}</span></div>`
-      + `<div class="pp-bar"><span class="pp-label l">◀ pull</span><span class="pp-label r">push ▶</span>`
-      + `<div class="pp-fill pp-bg-${dir}" style="${fill}"></div><span class="pp-zero"></span></div>`
-      + `<div class="pp-foot muted"><span>−${scale} N</span><span>10 s peaks: pull ${fmt(-pk.pull, 1)} N · push ${fmt(pk.push, 1)} N · grip ${fmt(ft.grip_n, 0)} N</span><span>+${scale} N</span></div>`
-      + `<div class="row pp-actions"><button class="btn small pp-zero-btn" title="Part held, not pushed or pulled">Zero push/pull</button>`
-      + `<button class="btn small pp-cal-btn" title="Grip the cable, then pull it by hand for 3 s">Calibrate direction…</button>`
-      + `<button class="btn small pp-flip-btn" title="A push shows as pull (or the other way round): invert">Flip push ⇄ pull</button></div>`;
-  }
-  $$(".pp-gauge").forEach((el) => setHtml(el, html));
+    const ch = el.querySelector(".fchips");
+    if (ch.dataset.html !== chips) { ch.innerHTML = chips; ch.dataset.html = chips; }
+    const fill = el.querySelector(".pp-fill");
+    fill.className = `pp-fill pp-bg-${dir}`;
+    const a = ppPct(v);
+    fill.style.left = `${Math.min(a, 50)}%`;
+    fill.style.width = `${Math.abs(a - 50)}%`;
+    el.querySelector(".pp-lim.push").style.left = `${ppPct(lim.push)}%`;
+    el.querySelector(".pp-lim.pull").style.left = `${ppPct(-lim.pull)}%`;
+    el.querySelector(".pp-lim.push b").textContent = `${lim.push}`;
+    el.querySelector(".pp-lim.pull b").textContent = `${lim.pull}`;
+    el.querySelector(".pp-over.l").style.width = `${ppPct(-lim.pull)}%`;          // zone beyond the pull limit
+    el.querySelector(".pp-over.r").style.left = `${ppPct(lim.push)}%`;            // zone beyond the push limit
+    el.querySelectorAll(".pp-lim").forEach((m) => m.classList.toggle("locked", !canEdit));
+    el.querySelector(".pp-peaks").textContent = `10 s peaks: pull ${fmt(-pk.pull, 1)} N · push ${fmt(pk.push, 1)} N · grip ${fmt(ft.grip_n, 0)} N`;
+    el.querySelectorAll(".pp-in").forEach((inp) => {
+      if (document.activeElement !== inp) inp.value = lim[inp.dataset.kind];
+      inp.disabled = !canEdit;
+    });
+    el.querySelector(".pp-lim-set").disabled = !canEdit || !ppEdit;
+    el.querySelector(".pp-lim-state").textContent = ppEdit ? "Not saved yet: release the marker, press Enter or Set."
+      : g.pp_active ? "Stops the arm during every move when the measured push or pull passes its limit (0.1 s). The motor-current guard below stays as backup."
+      : "Limits inactive: no fingertip data.";
+  });
   $$(".grip-n").forEach((el) => (el.textContent = ft.available ? fmt(ft.grip_n, 1) : "–"));
   $$(".grip-src").forEach((el) => (el.textContent = ft.available ? "(measured, fingertips)" : "(not available)"));
 }
@@ -556,14 +644,23 @@ function drawPushPull(cv, now) {
   ctx.font = "11px system-ui"; ctx.fillStyle = "#6b7380";
   const pts = hist.filter((p) => p.pp != null).map((p) => [p.t, p.pp]);
   if (!pts.length) { ctx.fillText("Push / Pull: fingertip sensors not available", padL, h / 2); return; }
-  const m = Math.max(PP_SCALE_MIN / 2, ...pts.map((p) => Math.abs(p[1]))) * 1.15;
+  const m = PP_RANGE;                       // fixed scale, same as the bar above
+  const limP = (ppEdit || (S.force_guard || {}).pp_limits || { push: 15, pull: 40 });
   const X = (t) => padL + ((t - (now - HIST_S)) / HIST_S) * (w - padL - padR);
   const Y = (v) => padT + (1 - (v + m) / (2 * m)) * (h - padT - padB);
   // background halves + labels
   ctx.fillStyle = "rgba(37,99,235,0.06)"; ctx.fillRect(padL, padT, w - padL - padR, Y(0) - padT);
   ctx.fillStyle = "rgba(232,89,12,0.07)"; ctx.fillRect(padL, Y(0), w - padL - padR, h - padB - Y(0));
-  ctx.fillStyle = "#6b7380";
-  ctx.fillText(`+${m.toFixed(0)}`, 2, padT + 9); ctx.fillText("0", 2, Y(0) + 4); ctx.fillText(`−${m.toFixed(0)}`, 2, h - padB);
+  for (let v = -m; v <= m; v += 5) {          // grid every 5 N, numbers every 10 N
+    ctx.strokeStyle = v % 10 === 0 ? "rgba(107,115,128,.22)" : "rgba(107,115,128,.09)";
+    ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(w - padR, Y(v)); ctx.stroke();
+    if (v % 10 === 0) { ctx.fillStyle = "#6b7380"; ctx.fillText(v > 0 ? `+${v}` : v < 0 ? `−${-v}` : "0", 2, Y(v) + 4); }
+  }
+  ctx.setLineDash([6, 4]); ctx.strokeStyle = "#d0312d"; ctx.lineWidth = 1.5;
+  [limP.push, -limP.pull].forEach((v) => { ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(w - padR, Y(v)); ctx.stroke(); });
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#d0312d";
+  ctx.fillText(`stop ${limP.push} N`, padL + 4, Y(limP.push) - 3); ctx.fillText(`stop ${limP.pull} N`, padL + 4, Y(-limP.pull) + 12);
   ctx.fillStyle = "#2563eb"; ctx.fillText("push", w - padR - 30, padT + 10);
   ctx.fillStyle = "#e8590c"; ctx.fillText("pull", w - padR - 24, h - padB - 4);
   ctx.strokeStyle = "#9aa3ad"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(padL, Y(0)); ctx.lineTo(w - padR, Y(0)); ctx.stroke();

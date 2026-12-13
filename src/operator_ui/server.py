@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 import json
+import time
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Query, WebSocket, WebSocketDisconnect
@@ -227,6 +228,23 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
             return {"ok": True, "result": robot.calibrate_fingertip(who(body)[1])}
         except Refused as e:
             return err(409, str(e))
+
+    @app.post("/api/force/pplimits")
+    def force_pp_limits(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.set_pp_limits(n, body.get("push"), body.get("pull")))
+
+    @app.get("/api/force/history")
+    def force_history(since: float = 0.0, day: str = ""):
+        h = robot.history
+        rows = h.day(day) if day else h.since(since)
+        return {"ok": True, "rows": rows, "days": h.days(), "today": time.strftime("%Y%m%d")}
+
+    @app.get("/api/force/history.csv")
+    def force_history_csv(day: str):
+        p = robot.history.day_path(day)
+        if not p:
+            return err(404, "No force history for that day.")
+        return FileResponse(p, media_type="text/csv", filename=p.name)
 
     @app.post("/api/force/limit")
     def force_limit(body: dict = Body(...)):

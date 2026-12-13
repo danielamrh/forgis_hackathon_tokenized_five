@@ -63,6 +63,10 @@ class Limits:
     max_remote_deg: float = 30.0      # Remote tab: largest orientation change, one "Go"
     # Contact force (N, above the free-air zero) that stops the arm, per step. START VALUES: tune on the robot.
     # "default" = jog and gripper, "transfer" also covers "go to pose". See force_guard.py.
+    # MEASURED push / pull at the RG2-FT fingertips (N) that stops the arm during every UI motion (force_guard.py).
+    # Editable on the push/pull bar. The motor-current limits above stay as the backup.
+    push_stop_n: float = 15.0
+    pull_stop_n: float = 40.0
     force_stop_n: dict = field(default_factory=lambda: {
         "default": 30.0, "grasp": 30.0, "extract": 40.0, "transfer": 40.0, "align": 30.0, "insert": 15.0,
         "verify": 40.0})
