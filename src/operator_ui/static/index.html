@@ -15,6 +15,7 @@
 
 <header id="topbar" class="cbar">
   <div class="cb-brand"><b>C-06</b><span>Cable insertion</span></div>
+  <div class="cb-team" aria-label="Team">Tokenized <b>Five</b></div>
   <div class="cb-state">
     <span id="light" class="light grey" aria-hidden="true"></span>
     <div class="cb-st">
@@ -100,7 +101,7 @@
   </section>
 
   <section class="side">
-    <div class="panel">
+    <div class="panel" id="pos-panel">
       <h3>Tool position <span class="muted">base frame</span></h3>
       <div class="readout">
         <div><span>X</span><b id="r-x">–</b><i>mm</i></div>
@@ -240,6 +241,7 @@
       <div class="counter warn"><b id="c-rec">0</b><span>recoveries &amp; retries</span></div>
       <div class="counter"><b id="c-cycle">–</b><span>mean cycle (s)</span></div>
     </div>
+    <div class="stats-src muted"></div>
 
     <div class="panel">
       <h3>Current try <span class="muted">log manual or teleop tries; skills will use this in phase 3</span></h3>
@@ -399,6 +401,7 @@
       <div class="counter warn"><b class="d-rec">0</b><span>recoveries</span></div>
       <div class="counter"><b class="d-cycle">–</b><span>mean cycle (s)</span></div>
     </div>
+    <div class="stats-src muted"></div>
     <a href="#" id="demo-exit" class="demo-exit">Exit demo mode</a>
   </section>
 </main>
@@ -420,8 +423,7 @@
   </section>
   <section class="side">
     <div class="panel">
-      <h3>Live <span class="muted">from the robot, 10 Hz</span></h3>
-      <div class="rm-kv"><span>Tool</span><b id="rm-tcp">–</b></div>
+      <h3>Joints <span class="muted">live from the robot, 10 Hz</span></h3>
       <div class="rm-kv"><span>Joints</span><b id="rm-joints" class="rm-joints">–</b></div>
     </div>
     <div class="panel">
@@ -441,10 +443,7 @@
       <div class="reason" id="rm-reason"></div>
       <div class="muted small-text">Max 100 mm and 30° per Go · straight line · stops on STOP (Space) and the force guard.</div>
     </div>
-    <div class="panel">
-      <h3>Gripper</h3>
-      <div class="row"><button class="btn big" id="rm-open">Open</button><button class="btn big" id="rm-close">Close</button></div>
-    </div>
+    <div id="rm-manual"></div>   <!-- Tool position, Jog and Gripper move here from the Cell tab (one copy, see showTab) -->
     <div class="cams">
       <div class="cam" data-cam="cam1">
         <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>

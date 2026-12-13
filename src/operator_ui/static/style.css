@@ -335,7 +335,7 @@ body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
 .cb-btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
 #topbar.cbar .stop { border-radius: 0; min-height: 64px; width: 104px; padding: 0; box-shadow: none; font-size: 22px; }
 #topbar.cbar .stop:active { transform: none; filter: brightness(.9); }
-body.demo-mode #tabs, body.demo-mode .cb-mode, body.demo-mode .cb-control { display: none !important; }
+body.demo-mode #tabs, body.demo-mode .cb-mode, body.demo-mode #btn-release { display: none !important; }
 body.demo-mode #topbar.cbar { padding: 0; min-height: 84px; }
 body.demo-mode #topbar.cbar .stop { min-height: 84px; width: 140px; font-size: 30px; }
 body.demo-mode .cb-st b { font-size: 26px; }
@@ -373,3 +373,48 @@ body.demo-mode .cb-state { visibility: hidden; }
 .rm-checks li.bad::before { content: "✗"; position: absolute; left: 4px; color: var(--red); font-weight: 700; }
 .rm-checks li.bad { color: #8a1c1a; }
 #rm-go:disabled { opacity: .45; }
+
+#rm-manual { display: grid; gap: 14px; }
+#rm-manual:empty { display: none; }
+
+/* team name centred in the control bar; STOP sits inset with a margin instead of touching the corner */
+#topbar.cbar { position: relative; }
+.cb-team { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  font-size: 14px; letter-spacing: 4px; text-transform: uppercase; color: #9aa7b4; white-space: nowrap; }
+.cb-team b { color: #f2f5f8; font-weight: 700; }
+#topbar.cbar .stop { margin: 8px 10px 8px 4px; min-height: 48px; border-radius: 8px; width: 100px; }
+body.demo-mode #topbar.cbar .stop { margin: 10px 12px 10px 6px; min-height: 64px; border-radius: 10px; }
+body.demo-mode .cb-team { font-size: 20px; letter-spacing: 6px; }
+@media (max-width: 1280px) { .cb-team { display: none; } body.demo-mode .cb-team { display: block; } }
+
+/* --- UX review fixes --- */
+.reason.lock { color: var(--muted); }
+.reason.lock::before { content: "🔒 "; }
+.cb-btn.cta { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
+.cb-btn.cta:hover { background: #1d4ed8; }
+.demo-step.lvl-amber { color: #b45309; } .demo-step.lvl-red { color: var(--red); } .demo-step.lvl-grey { color: var(--muted); }
+.fchips { display: flex; gap: 6px; flex-wrap: wrap; }
+.fchip { font-size: 11.5px; padding: 1px 8px; border-radius: 10px; border: 1px solid; white-space: nowrap; }
+.fchip.ok { color: #1f7a45; border-color: #9fd6b5; background: #effaf3; }
+.fchip.warn { color: #9a4a06; border-color: #f2c38d; background: #fff6ec; }
+.pp-head b small { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+.force-gauge.secondary { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #d9dee4; }
+.force-gauge.secondary .fg-head { font-size: 12.5px; }
+.force-gauge.secondary .fg-head b { font-size: 14px; }
+.force-gauge.secondary .fg-name { font-size: 12px; color: var(--muted); width: 100%; }
+.force-gauge.secondary .fg-bar { height: 6px; }
+.demo .force-gauge.secondary .fg-head b { font-size: 18px; }
+.stats-src { font-size: 12.5px; margin-top: 6px; }
+.demo-side .stats-src { text-align: center; }
+#jog-panel.rm-collapsible > h3 { cursor: pointer; user-select: none; }
+#jog-panel.rm-collapsible > h3::before { content: "▸ "; color: var(--muted); }
+#jog-panel.rm-collapsible.open > h3::before { content: "▾ "; }
+#jog-panel.rm-collapsible > h3::after { content: " · fine adjust"; font-weight: 400; color: var(--muted); font-size: 12px; }
+#jog-panel.rm-collapsible:not(.open) > :not(h3) { display: none; }
+/* Demo: the state text is shown big on the page, but the action it asks for (Take control, Enable, Recover)
+   stays clickable in the bar */
+body.demo-mode .cb-state .cb-actions { visibility: visible; }
+/* the action the state asks for sits right next to the state text (not pushed into the middle of the bar,
+   where it collided with the team name); on narrower bars the name gives way to the action */
+.cb-actions { margin-left: 14px; }
+@media (max-width: 1600px) { #topbar:has(.cb-actions > button:not(.hidden)) .cb-team { display: none; } }

@@ -226,8 +226,6 @@ $("rm-reset").onclick = resetTarget;
 $("rm-move").onclick = () => setMode("translate");
 $("rm-rotate").onclick = () => setMode("rotate");
 $("rm-speed").oninput = () => { $("rm-speed-val").textContent = $("rm-speed").value; renderChecks(); };
-$("rm-open").onclick = () => C.api("/api/gripper", { action: "open" });
-$("rm-close").onclick = () => C.api("/api/gripper", { action: "close" });
 function setMode(m) {
   gizmo.setMode(m);
   gizmo.setSpace(m === "rotate" ? "local" : "world");
@@ -288,7 +286,6 @@ window.addEventListener("c06-status", () => {
     else if (S.last_error) { sentGo = false; }
   }
   const t = S.tcp_mm || [];
-  $("rm-tcp").textContent = t.length ? `x ${fmt(t[0])} · y ${fmt(t[1])} · z ${fmt(t[2])} mm` : "–";
   $("rm-joints").textContent = (S.joints_deg || []).map((v, i) => `J${i + 1} ${fmt(v, 0)}°`).join("  ");
   const tp = targetPose();
   $("rm-target").textContent = dirty ? `x ${fmt(tp[0] * 1000)} · y ${fmt(tp[1] * 1000)} · z ${fmt(tp[2] * 1000)} mm` : "follows the tool";
