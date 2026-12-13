@@ -43,6 +43,14 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
     keep the runner. Insert = guarded 1 mm steps along approach_port_X → port_X (any direction, also tilted),
     force cap `force_stop_n.insert` (15 N), spiral search perpendicular to that axis on jams (the spiral advances only after a jam, not
     after a protective stop). STOP cancels a run and is never retried.
+  - `tap_search.py` – insert with a taught `entry_X` (plug tip ~2 mm inside the opening): taps at standstill on a
+    spiral until the opening is found, then pushes, wiggles when stuck. Mock-tested; limits "insert tap/push/move".
+  - `grip.py` – grip correction. `start_X` = the arm's pose with the gripper CLOSED on the plug in its holder. Teach
+    `approach_start_X`, `approach_port_X`, `entry_X`, `port_X` with that same grip, WITHOUT opening in between. Every
+    run compares its own grip with `start_X` and shifts those poses. Only valid while board and holders do not move.
+  - `model_pick.py` + `configs/pickup.json` – pick-up by the trained GR00T model (Skills tab: Pick-up → Trained model).
+    Drives until the model wants to close, then holds still, closes, checks the width. Two failed tries or no model
+    → taught grip. Needs scripts/serve.sh + the SSH tunnel. Limits "model A" / "model B".
   - `fingertip.py` – MEASURED push (+) / pull (-) and grip force from the RG2-FT fingertip F/T sensors. cell-api
     does not pass them on; they are read (subscribe only) from the cell's Foxglove bridge ws://<cell>:8765, topics
     /gripper/left_wrench + /gripper/right_wrench (CDR WrenchStamped, ~20-33 Hz). Pad axis/sign for "pull" is found by

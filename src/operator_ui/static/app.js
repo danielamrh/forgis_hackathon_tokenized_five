@@ -236,7 +236,8 @@ function renderCell() {
 // Contact force against the limit of the current step. The backend stops the arm; this only shows it.
 const FORCE_WORD = { green: "OK", yellow: "Careful", red: "Over the limit", none: "No force data" };
 const FORCE_STEP = { default: "jog / gripper", transfer: "transfer / go to pose",
-                     "insert tap": "insert: tap (standing still)", "insert push": "insert: push (standing still)", "insert move": "insert: while moving" };
+                     "insert tap": "insert: tap (standing still)", "insert push": "insert: push (standing still)", "insert move": "insert: while moving",
+                     "model A": "trained model drives, end A", "model B": "trained model drives, end B" };
 function renderForce() {
   const g = S.force_guard;
   if (!g) return;
@@ -470,6 +471,8 @@ function renderSkills() {
   const reason = motionBlock();
   setDisabled([...$$(".sk-step"), $("sk-end-all"), $("sk-full")], reason);
   $("sk-reason").textContent = reason || "";
+  const byModel = !!(S.pick_with_model || {})[skEnd];
+  $$("#sk-pick button").forEach((b) => b.classList.toggle("on", (b.dataset.v === "1") === byModel));
   const pr = sk.params || {};
   $("sk-params").textContent = `Insert: force limit ${fmt(pr.insert_force_n, 0)} N · ${fmt(pr.insert_speed_mm_s)} mm/s · up to ${pr.max_insert_attempts ?? "–"} attempts (spiral search)`;
   $("sk-name").textContent = sk.name || "";
@@ -913,6 +916,7 @@ $("pose-rows").addEventListener("click", async (e) => {
 
 // ------------------------------------------------------------------ actions: skills, record, demo
 segment("#sk-end", (v) => (skEnd = v));
+$$("#sk-pick button").forEach((b) => (b.onclick = () => api("/api/skills/pickup", { end: skEnd, model: b.dataset.v === "1" })));
 async function runSkill(kind, step) {
   const what = kind === "full" ? "the FULL RUN (end A, then end B)" : kind === "end" ? `all steps for end ${skEnd}` : `step “${step}” for end ${skEnd}`;
   const yes = await modal("Start the robot?",

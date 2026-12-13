@@ -62,7 +62,9 @@ class Limits:
         "default": 30.0, "grasp": 30.0, "extract": 40.0, "transfer": 40.0, "align": 30.0, "insert": 15.0,
         "verify": 40.0,
         # tap search (tap_search.py). "tap" and "push" are measured at standstill, "move" while moving (noisy)
-        "insert tap": 15.0, "insert push": 40.0, "insert move": 60.0})
+        "insert tap": 15.0, "insert push": 40.0, "insert move": 60.0,
+        # the trained model drives (model_pick.py): the estimate alone peaked at 65 N (A) and 105 N (B) in the recordings
+        "model A": 80.0, "model B": 120.0})
 
     @classmethod
     def load(cls) -> "Limits":

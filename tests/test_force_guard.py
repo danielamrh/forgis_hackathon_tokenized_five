@@ -51,9 +51,9 @@ def test_small_jogs_cannot_hide_the_force(env):
 
 def test_stuck_cable_in_transfer_stops_backs_off_and_asks_a_person(env):
     c, cell, _ = env
-    seeded(c, cell, scale=0.3)
+    seeded(c, cell, scale=1.0)
     c.post("/api/skills/run", json={"client": "A", "kind": "end", "end": "A"})
-    wait(lambda: (status(c)["skill"]["current"] or {}).get("step") == "transfer", 20)
+    wait(lambda: (status(c)["skill"]["current"] or {}).get("step") == "transfer", 60)
     cell.inject("cable_stuck")
     wait(lambda: not status(c)["busy"], 20)
     time.sleep(0.3)

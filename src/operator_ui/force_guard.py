@@ -27,7 +27,7 @@ TRIP_SAMPLES = 3
 FREE_N = 5.0             # below this a skill step may take a new zero by itself
 ESCAPE_MARGIN_N = 5.0    # a motion that STARTS above the limit may go on unless it adds this much: needed to back out
 PERIOD_S = 0.04
-MIN_LIMIT_N, MAX_LIMIT_N = 5.0, 100.0
+MIN_LIMIT_N, MAX_LIMIT_N = 5.0, 150.0
 
 
 class ForceGuard:

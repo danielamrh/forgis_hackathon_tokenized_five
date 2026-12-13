@@ -26,6 +26,7 @@ from cell_api import CellError
 from .config import LOG_DIR, SNAP_DIR, Settings, fingertip_file, poses_file, tries_file
 from .fingertip import FingertipFT, FoxgloveSource, MockSource
 from .force_guard import MAX_LIMIT_N, MIN_LIMIT_N, ForceGuard
+from . import model_pick
 from .geometry import jog_pose, quat_to_rpy_deg
 from .poses import PoseStore
 from .skills import STEPS as SKILL_STEPS
@@ -132,6 +133,9 @@ class RobotService:
         self._busy_label_override: str | None = None   # the skill runner shows its current step here
         self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip)
         self.skills = SkillRunner(self)
+        self.pickup_config = model_pick.load_config()
+        self.pick_with_model = {"A": False, "B": False}   # who picks the plug up: the trained model or the taught pose
+        self.grips: dict[str, list[float]] = {}           # end -> how the plug is held now (grip.py)
         # measured fingertip push/pull (RG2-FT pads), read-only from the cell's Foxglove bridge (or the mock)
         self.fingertip = FingertipFT(fingertip_file(settings.mock))
         self.fingertip.on_value = self.tries.note_push_pull
@@ -164,6 +168,7 @@ class RobotService:
                     # open (> 50 mm) and empty: the pads touch nothing, so their Fz is the sensor offset
                     if isinstance(g.get("width"), (int, float)) and g["width"] > 0.05 and not g.get("grip_detected"):
                         self.fingertip.update_grip_zero()
+                        self.grips.clear()   # nothing in the gripper any more
                 if n % 10 == 0:
                     self._poll_slow()
                 self._state = st
@@ -288,6 +293,7 @@ class RobotService:
             "tries_recent": self.tries.recent(12),
             "steps": STEPS,
             "skill": self.skills.status(),
+            "pick_with_model": dict(self.pick_with_model),
             "record": self._record_summary(),
             "jog": {"on": self.jog_on, "device": self._jog.get("device"), "why": self._jog.get("why"),
                     "warnings": self._jog.get("warnings") or []},
@@ -568,6 +574,7 @@ class RobotService:
 
     def gripper(self, who: str, action: str, width_mm: float | None = None, force_n: float | None = None) -> None:
         self._guard_motion(need_ready=False)
+        self.grips.clear()   # moved by hand: how the plug is held is not known any more
         if action == "open":
             self._submit(who, "gripper open", self.cell.gripper_open)
         elif action == "close":
@@ -642,6 +649,21 @@ class RobotService:
         self._submit(who, f"go to {name}", lambda: self.cell.move_j(joints, speed=v), step="transfer")
 
     # ------------------------------------------------------------------ skills
+    def make_model(self, end: str, server: str, task: str):
+        if self.s.mock:
+            # the mock's board is elsewhere than the real one: its own start pose, above its own plug
+            self.pickup_config[end]["start_joints"] = self.poses.get(f"approach_start_{end}")["joints"]
+            return self.cell.fake_model(self.pickup_config[end], self.poses.get(f"start_{end}"))
+        return model_pick.Gr00tModel(self, server, task)
+
+    def set_pickup(self, who: str, end: str, model: bool) -> None:
+        if end not in self.pick_with_model:
+            raise Refused("Choose cable end A or B.")
+        if self._busy:
+            raise Refused(f"Robot is busy: {self.busy}.")
+        self.pick_with_model[end] = bool(model)
+        self.log(who, f"pick-up {end}", "by the model" if model else "taught grip")
+
     def run_skill(self, who: str, kind: str, end: str | None = None, step: str | None = None) -> None:
         if kind not in ("full", "end", "step"):
             raise Refused(f"Unknown run type {kind}.")

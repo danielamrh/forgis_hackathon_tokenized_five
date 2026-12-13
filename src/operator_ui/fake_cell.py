@@ -40,6 +40,11 @@ class FakeCell:
         self._t0 = time.time()
         # simulated ports: {"x", "y", "surface_z", "tol"} (m). Misaligned below the surface -> contact force.
         self.holes: list[dict] = []
+        self.plugs: list[dict] = []          # {"pose", "width"}: plugs in their holders, pose = the taught grip
+        self.plug_shift: list[float] | None = None   # how the plug is held (as grip.py), None = as taught
+        self.model_error = (0.003, -0.002, 2.0)      # the fake model grips this far off: m along tool y, z, degrees
+        self.model_calls = 0
+        self._servo: dict | None = None
         self.stiffness_n_per_mm = 12.0
         self.contact_n = 0.0
         self.est_bias_n = 0.0   # tests: the real estimate's pose-dependent offset (e.g. 117 N after a far teleop move)
@@ -147,6 +152,8 @@ class FakeCell:
 
     def _run_motion(self, duration, apply):
         """Simulate a blocking motion of `duration` s; apply(fraction) updates the pose."""
+        if self._servo:
+            raise CellError("refused: the servo is running: servo_stop() first")
         self._stop.clear()
         self.moving = True
         duration *= self.time_scale
@@ -169,6 +176,16 @@ class FakeCell:
 
     def _contact_limit(self, pose):
         """Clamp a target that would push into the board next to a hole; set the contact force."""
+        if self.plug_shift:  # what meets the port is the plug, not the tool: look where the plug goes
+            from .grip import compose
+            real, held = list(pose), self.plug_shift
+            self.plug_shift, tool = None, self.tcp_pose
+            self.tcp_pose = compose(tool, held)
+            plug = compose(real, held)
+            z = self._contact_limit(plug)[2]
+            self.tcp_pose, self.plug_shift = tool, held
+            real[2] += z - plug[2]
+            return real
         pose = list(pose)
         self.contact_n = 0.0
         for h in self.holes:
@@ -254,6 +271,54 @@ class FakeCell:
     def move_c(self, via, pose, speed: float = 0.0, acceleration: float = 0.0) -> str:
         return self.move_l(pose, speed, acceleration)
 
+    # ----- servo: follows the last batch of timed joint targets
+    def servo_start(self) -> str:
+        self._check_link(); self._log("servo_start")
+        self._require_ready("servo_start")
+        self._stop.clear()
+        self._servo = {"t0": time.time(), "from": list(self.position), "times": [0.0], "pos": [list(self.position)]}
+        threading.Thread(target=self._servo_loop, args=(self._servo["t0"],), daemon=True).start()
+        return "servo on"
+
+    def servo(self, times, positions) -> str:
+        self._check_link()
+        with self._lock:
+            if not self._servo:
+                raise CellError("servo refused: the servo ended (stopped)")
+            self._servo.update(t0=time.time(), times=list(times), pos=[list(p) for p in positions])
+            self._servo["from"] = list(self.position)
+        return "ok"
+
+    def _servo_loop(self, _id):
+        self.moving = True
+        while not self._stop.wait(0.01):
+            with self._lock:
+                s = self._servo
+                if not s:
+                    break
+                t, t_a, a = time.time() - s["t0"], 0.0, s["from"]
+                for t_b, b in zip(s["times"], s["pos"]):
+                    if t < t_b:
+                        f = (t - t_a) / max(t_b - t_a, 1e-6)
+                        self.position = [x + (y - x) * f for x, y in zip(a, b)]
+                        break
+                    t_a, a = t_b, b
+                else:
+                    self.position = list(a)
+                self.tcp_pose = self._tcp_from_joints(self.position)
+        self._servo, self.moving = None, False
+
+    def servo_stop(self) -> str:
+        self._log("servo_stop")
+        self._servo = None
+        while self.moving:
+            time.sleep(0.005)
+        return "servo off"
+
+    def fake_model(self, cfg: dict, taught: dict | None):
+        """Stands in for the trained model: drives in a straight line to the plug, a little off, then closes."""
+        return FakeModel(self, cfg, taught)
+
     def stop(self) -> str:
         self._log("stop")
         self._stop.set()
@@ -289,11 +354,18 @@ class FakeCell:
         self._check_link(); self._log("gripper_move")
         target = max(0.0, min(0.1, width))
         start = self.width
+        plug = next((p for p in self.plugs if math.dist(p["pose"][:3], self.tcp_pose[:3]) < 0.015), None)
+        if target > 0.03:
+            self.plug_shift = None
+        elif plug and start > 0.03:
+            from .grip import plug_shift
+            target = max(target, plug["width"])
+            self.plug_shift = plug_shift(plug["pose"], self.tcp_pose)
 
         def apply(f):
             self.width = start + (target - start) * f
         self._run_motion(0.6, apply)
-        self.grip = target < 0.008
+        self.grip = target < 0.008 or (plug is not None and target < 0.03)
         return {"width": self.width, "holding": self.grip, "reached_goal": not self.grip}
 
     def gripper_open(self) -> str:
@@ -366,6 +438,30 @@ class FakeCell:
         return "gripper stopped"
 
 
+class FakeModel:
+    def __init__(self, cell: FakeCell, cfg: dict, taught: dict | None):
+        from .geometry import axis_angle_quat
+        from .grip import compose
+        self.cell, (dy, dz, deg) = cell, cell.model_error
+        goal = compose(taught["tcp_pose"], [0.0, dy, dz, *axis_angle_quat("x", math.radians(deg))])
+        self.goal = cell._model().ik(goal, taught["joints"], tol=1e-16)[0] if cell._model() else taught["joints"]
+
+    def fingertip_height(self, joints) -> float:
+        return self.cell._tcp_from_joints(list(joints))[2]
+
+    def plan(self, timeout_ms=None):
+        self.cell.model_calls += 1
+        time.sleep(0.05)
+        here = list(self.cell.position)
+        way = [float(g) - h for g, h in zip(self.goal, here)]
+        steps = max(1, math.ceil(max(abs(w) for w in way) / 0.02))
+        targets = [[h + w * min(1.0, k / steps) for h, w in zip(here, way)] for k in range(1, 17)]
+        return 0.05, here, targets, [1.0 if k > steps else 0.0 for k in range(1, 17)]
+
+    def close(self):
+        pass
+
+
 def seed_demo(cell: "FakeCell", poses, by: str = "mock") -> list[str]:
     """Mock only: teach a full set of poses and add two ports, so a full run can be shown without the robot.
 
@@ -383,6 +479,7 @@ def seed_demo(cell: "FakeCell", poses, by: str = "mock") -> list[str]:
     for name, xyz in layout.items():
         tcp = list(xyz) + down
         poses.save(name, cell._joints_from_tcp(tcp), tcp, by)
+    cell.plugs = [{"pose": [*layout["start_A"], *down], "width": 0.014}, {"pose": [*layout["start_B"], *down], "width": 0.006}]
     # end B shows the tap search: the hole is 0.85 mm off and the plug sticks once on its way in
     b = list(layout["port_B"][:2]) + [0.128] + down
     poses.save("entry_B", cell._joints_from_tcp(b), b, by)

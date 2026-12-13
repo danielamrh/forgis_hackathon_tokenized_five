@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 from cell_api import CellError
 
+from . import grip, model_pick
 from .force_guard import ForceGuard
 from .tap_search import TapSearch
 
@@ -49,6 +50,9 @@ class SkillParams:
     def __post_init__(self):
         if self.max_attempts is None:
             self.max_attempts = {"insert": 6, "grasp": 2}
+
+    model_tries: int = 2               # pick-up by the model: after this many failed tries the taught grip is used
+    lift_mm: float = 40.0              # transfer: first straight up to this height over the port's approach pose
 
 
 class Cancelled(Exception):
@@ -112,6 +116,12 @@ class SkillContext:
             raise StepFailed(f"pose {name} not taught (Teach tab)", recoverable=False)
         return p
 
+    def plug_pose(self, name: str, end: str) -> list[float]:
+        """A pose taught with the plug in hand, corrected for how the plug is held now (grip.py)."""
+        pose = list(self.pose(name)["tcp_pose"])
+        shift = self.robot.grips.get(end)
+        return grip.corrected(pose, shift) if shift else pose
+
     # ----- motion
     def _guarded(self, fn):
         """Run one command; if the force guard stopped it, say so instead of "stopped"."""
@@ -154,8 +164,14 @@ class SkillContext:
         t[2] += dz_m
         self.move_l(t, speed)
 
+    def go_joints(self, joints):
+        self.check()
+        self._guarded(lambda: self.cell.move_j(list(joints), speed=min(self.robot.lim.max_joint_speed, 0.1)))
+        self.check()
+
     def gripper_open(self):
         self.check()
+        self.robot.grips.clear()
         self._guarded(self.cell.gripper_open)
 
     def gripper_grip(self) -> dict:
@@ -175,7 +191,59 @@ def step_locate(ctx: SkillContext, end: str):
     ctx.event("using taught poses (vision not connected yet)")  # TODO: ArUco + rail constraint (PDF step 1)
 
 
+def remember_grip(ctx: SkillContext, end: str, cfg: dict):
+    """Is the plug in the gripper, and how? Keeps the difference to the taught grip for the moves that follow."""
+    time.sleep(0.2)
+    width = (ctx.cell.gripper_state().get("width") or 0.0) * 1000
+    low, high = cfg["plug_width_mm"]
+    if not low <= width <= high:
+        ctx.gripper_open()
+        raise StepFailed(f"no plug gripped: the gripper closed to {width:.0f} mm, the plug has {low:.0f}-{high:.0f} mm")
+    taught, now = ctx.pose(f"start_{end}")["tcp_pose"], ctx.tcp()
+    mm, deg = grip.raw_offset(taught, now)
+    if mm > cfg["max_offset_mm"] or deg > cfg["max_offset_deg"]:
+        ctx.gripper_open()
+        raise StepFailed(f"gripped {mm:.0f} mm / {deg:.0f}° away from the taught grip")
+    ctx.robot.grips[end] = shift = grip.plug_shift(taught, now)
+    ctx.event(f"gripped ({width:.0f} mm wide): {grip.describe(shift)}")
+
+
+def model_grasp(ctx: SkillContext, end: str, cfg: dict, server: str):
+    ctx.pose(f"start_{end}")  # needed for the correction: say so before anything moves
+    model = ctx.robot.make_model(end, server, cfg["task"])  # ModelUnavailable: nothing has moved
+    try:
+        if ctx.robot.lim.z_min is not None and model.fingertip_height(cfg["start_joints"]) < ctx.robot.lim.z_min:
+            raise StepFailed("the model's start pose is below the floor", recoverable=False)
+        ctx.gripper_open()
+        ctx.go_joints(cfg["start_joints"])
+        ctx.zero_force()
+        model.plan(timeout_ms=60000)  # the first answer is the slowest: not while the servo runs
+        ctx.robot.guard.begin(f"model {end}")
+        drive_floor = dict(cfg, floor_m=max(cfg["floor_m"], ctx.robot.lim.z_min or 0.0))
+        model_pick.drive_to_plug(ctx, model, drive_floor, StepFailed)
+    finally:
+        model.close()
+    mm, _ = grip.raw_offset(ctx.pose(f"start_{end}")["tcp_pose"], ctx.tcp())
+    if mm > cfg["max_offset_mm"]:
+        raise StepFailed(f"the model wants to close {mm:.0f} mm away from the plug")
+    ctx._guarded(lambda: ctx.cell.gripper_move(0.0, ctx.p.grip_force_n))
+    remember_grip(ctx, end, cfg)
+
+
 def step_grasp(ctx: SkillContext, end: str):
+    cfg = ctx.robot.pickup_config
+    if ctx.robot.pick_with_model.get(end):
+        if ctx.attempt <= ctx.p.model_tries:
+            try:
+                return model_grasp(ctx, end, cfg[end], cfg["server"])
+            except model_pick.ModelUnavailable as e:
+                ctx.event(f"no model: {e} → taught grip", "recovery")
+            except CellError:
+                raise
+            except RuntimeError as e:  # it stopped answering on the way
+                raise StepFailed(str(e))
+        else:
+            ctx.event(f"the model failed {ctx.p.model_tries} times → taught grip", "recovery")
     ctx.go(f"approach_start_{end}")
     ctx.gripper_open()
     ctx.zero_force()
@@ -183,22 +251,32 @@ def step_grasp(ctx: SkillContext, end: str):
     res = ctx.gripper_grip()
     if not res.get("holding", True):
         raise StepFailed("nothing gripped")
+    remember_grip(ctx, end, cfg[end])
 
 
 def step_extract(ctx: SkillContext, end: str):
     ctx.robot.tare_fingertip_quiet()   # gripped, not pulled yet: the measured pull starts from here
     # Straight line back to the approach pose. The start holders are TILTED: teach approach_start_X on the
     # holder's axis, then this pulls along that axis. TODO: latch handling (LC/SFP bail, SC housing).
-    ctx.move_l(ctx.pose(f"approach_start_{end}")["tcp_pose"], ctx.p.approach_speed / 3)
+    ctx.move_l(ctx.plug_pose(f"approach_start_{end}", end), ctx.p.approach_speed / 3)
 
 
 def step_transfer(ctx: SkillContext, end: str):
-    ctx.go(f"approach_port_{end}")  # TODO: arc path (move_c) that keeps the cable clear
+    """Straight up, across, down to the approach pose. Optional: a taught pose via_X on the way, to lead the cable."""
+    over = ctx.pose(f"approach_port_{end}")["tcp_pose"][2] + ctx.p.lift_mm / 1000.0
+    here = ctx.tcp()
+    if here[2] < over:
+        ctx.rel_z(over - here[2])
+    if ctx.robot.poses.get(f"via_{end}"):
+        ctx.go(f"via_{end}")
+    ctx.go(f"approach_port_{end}")
 
 
 def step_align(ctx: SkillContext, end: str):
-    ctx.move_l(ctx.pose(f"approach_port_{end}")["tcp_pose"])
-    ctx.event("visual servoing not connected yet: taught pose used")  # TODO: wrist-cam servoing (PDF step 5)
+    ctx.move_l(ctx.plug_pose(f"approach_port_{end}", end))
+    shift = ctx.robot.grips.get(end)
+    ctx.event(f"corrected for the grip: {grip.describe(shift)}" if shift else
+              "grip unknown (plug not picked up by this UI): taught pose, not corrected")  # TODO: wrist-cam servoing (PDF step 5)
 
 
 def perpendicular_offset(approach, target, attempt: int, step_mm: float) -> list[float]:
@@ -253,10 +331,10 @@ def step_insert(ctx: SkillContext, end: str):
     With a taught entry_X pose the tap search (tap_search.py) is used instead. Without it:
     retry k shifts both poses perpendicular to the axis along a square spiral (spiral search, PDF step 6).
     """
-    approach = list(ctx.pose(f"approach_port_{end}")["tcp_pose"])
-    target = list(ctx.pose(f"port_{end}")["tcp_pose"])
+    approach = ctx.plug_pose(f"approach_port_{end}", end)
+    target = ctx.plug_pose(f"port_{end}", end)
     if ctx.robot.poses.get(f"entry_{end}"):
-        entry = ctx.pose(f"entry_{end}")["tcp_pose"]
+        entry = ctx.plug_pose(f"entry_{end}", end)
         if math.dist(entry[:3], target[:3]) < 0.004:
             raise StepFailed(f"entry_{end} and port_{end} are less than 4 mm apart: teach them again", False)
         ctx.move_l(approach)
@@ -396,6 +474,8 @@ class SkillRunner:
         step, end = item["step"], item["end"]
         func = STEP_FUNCS[step]
         max_att = self.params.max_attempts.get(step, 1)
+        if step == "grasp" and self.robot.pick_with_model.get(end):
+            max_att += self.params.model_tries
         item["state"] = "active"
         self.robot.tries.step(step)
         ctx = SkillContext(self.robot, self)
