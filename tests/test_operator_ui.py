@@ -489,3 +489,10 @@ def test_remote_go_needs_estop_ack(env):
     c.post("/api/control/take", json={"client": "C", "name": "Cleo", "force": True})
     cur = status(c)["tcp_pose"]; near = list(cur); near[1] += 0.01
     assert c.post("/api/remote/go", json={"client": "C", "pose": near}).status_code == 428
+
+
+def test_modbus_gripper_error_is_plain():
+    from cell_api import CellError
+    from src.operator_ui.robot import plain_error
+    e = CellError("close failed: Modbus exception response: ExceptionResponse(dev_id=65, function_code=144, exception_code=4)")
+    assert plain_error(e).startswith("Gripper refused the command")

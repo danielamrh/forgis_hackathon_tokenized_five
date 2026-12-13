@@ -54,7 +54,6 @@
   <button class="tab" data-tab="skills">Skills</button>
   <button class="tab" data-tab="record">Record</button>
   <button class="tab" data-tab="log">Log</button>
-  <button class="tab demo-tab" data-tab="demo">▶ Demo</button>
 
 </nav>
 
@@ -369,40 +368,6 @@
       <div class="muted small-text" id="rec-last"></div>
       <div class="reason" id="rec-reason"></div>
     </div>
-  </section>
-</main>
-
-<!-- ================================================================ DEMO -->
-<main id="screen-demo" class="screen demo hidden">
-  <section class="demo-main">
-    <div class="demo-step" id="demo-step">Ready</div>
-    <div class="demo-sub" id="demo-sub">Press Start to run the full task.</div>
-    <div class="trace demo-trace" id="demo-chips"></div>
-    <div class="demo-grid">
-      <div class="cam" data-cam="cam1">
-        <div class="cam-head"><span class="cam-title">Wrist (cam1)</span><button class="btn small snap hidden" data-cam="cam1">Snapshot</button></div>
-        <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
-      </div>
-      <div class="panel">
-        <h3>Force <span class="muted">last 10 s</span></h3>
-        <div class="force-gauge"></div>
-      <div class="pp-gauge"></div>
-        <canvas class="plot" data-plot="main" height="180"></canvas>
-        <ul class="events demo-events" id="demo-events"></ul>
-      </div>
-    </div>
-  </section>
-  <section class="demo-side">
-    <button class="demo-start" id="demo-start">▶ Start</button>
-    <div class="reason center" id="demo-reason"></div>
-    <div class="counters vertical">
-      <div class="counter"><b class="d-tries">0</b><span>tries</span></div>
-      <div class="counter ok"><b class="d-succ">0</b><span>successes</span></div>
-      <div class="counter warn"><b class="d-rec">0</b><span>recoveries</span></div>
-      <div class="counter"><b class="d-cycle">–</b><span>mean cycle (s)</span></div>
-    </div>
-    <div class="stats-src muted"></div>
-    <a href="#" id="demo-exit" class="demo-exit">Exit demo mode</a>
   </section>
 </main>
 

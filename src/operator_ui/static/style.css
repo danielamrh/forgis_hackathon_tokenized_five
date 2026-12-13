@@ -187,7 +187,6 @@ tr.ok-row td:nth-child(3) { color: var(--green); } tr.fail-row td:nth-child(3) {
 .banner.green { background: #e9f7ef; color: #145c34; border-bottom: 2px solid var(--green); font-weight: 500; }
 
 /* ---------------- phase 3 ---------------- */
-.demo-tab { color: var(--blue); font-weight: 700; }
 .step-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0; }
 .step-grid .btn { min-height: 44px; }
 .big-step { font-size: 22px; font-weight: 700; margin: 4px 0 10px; }
@@ -209,29 +208,9 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 .rec-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--red); animation: pulse 1s infinite; }
 #rec-task { width: 100%; }
 
-/* demo mode: one clean screen */
-body.demo-mode #tabs, body.demo-mode #banner, body.demo-mode .facts, body.demo-mode .control-block { display: none !important; }
-body.demo-mode #topbar { padding: 14px 24px; }
-body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
-.screen.demo { grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 18px 24px; }
-.demo-main { display: grid; gap: 12px; align-content: start; min-width: 0; }
-.demo-step { font-size: 54px; font-weight: 800; line-height: 1.1; }
-.demo-step.run { color: var(--blue); } .demo-step.success { color: var(--green); }
-.demo-step.failed, .demo-step.stopped { color: var(--red); }
-.demo-sub { font-size: 20px; color: var(--muted); min-height: 28px; }
-.demo-chips .chip { font-size: 15px; padding: 7px 12px; }
-.demo-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
-.demo-grid .cam-body { max-height: calc(100vh - 380px); }
-.demo-events { max-height: 120px; font-size: 15px; margin-top: 8px; }
-.demo-side { display: grid; gap: 16px; align-content: start; }
-.demo-start { min-height: 120px; font-size: 38px; font-weight: 800; border: 0; border-radius: 16px; background: var(--green);
-  color: #fff; cursor: pointer; }
-.demo-start:disabled { background: #9aa3ad; opacity: 1; }
 .counters.vertical { grid-template-columns: 1fr 1fr; }
 .counters.vertical .counter b { font-size: 36px; }
-.demo-exit { text-align: center; color: var(--muted); font-size: 13px; }
 .reason.center { text-align: center; }
-@media (max-width: 1100px) { .screen.demo, .demo-grid { grid-template-columns: 1fr; } }
 
 /* ---------------- program trace (pseudocode view) ---------------- */
 .trace { background: #0f1720; color: #d6dde6; border-radius: 10px; padding: 10px 12px; font-size: 14px;
@@ -255,15 +234,8 @@ body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
 .badge.partial { background: #3a3220; color: #e8cf8e; border: 1px solid #806a2e; }
 .badge.mock { background: #7c3aed; color: #fff; margin-left: 0; }
 .trace-empty { font-family: system-ui, sans-serif; }
-.demo-trace { font-size: 16px; }
-.demo-trace .trace-line { padding: 4px 8px; }
 .next-label { margin-left: 14px; }
 
-/* demo: end A and end B side by side, so camera + force stay on screen */
-.demo-trace .trace-ends.two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; }
-.demo-trace .trace-block { margin-top: 0; }
-.demo-trace .badge { font-size: 10px; }
-.demo-grid .cam-body { max-height: calc(100vh - 520px); min-height: 200px; }
 
 .monitor-badge { background: #0e7490; color: #fff; padding: 2px 8px; border-radius: 4px; font-weight: 700; }
 
@@ -278,7 +250,6 @@ body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
 .fg-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--amber); } .fg-mark.stop-at { width: 3px; background: var(--red); }
 .force-trip { margin-top: 6px; padding: 8px 12px; border-radius: 8px; background: #fde8e8; color: #8a1c1a; font-weight: 700; }
 .force-set select { padding: 5px; border: 1px solid #c4cad2; border-radius: 6px; background: #fff; }
-.demo .fg-head b { font-size: 30px; } .demo .fg-bar { height: 24px; } .demo .force-trip { font-size: 20px; }
 
 /* ---------------- measured push / pull (RG2-FT fingertips) ---------------- */
 .pp-gauge { margin: 8px 0 4px; }
@@ -335,14 +306,8 @@ body.demo-mode .stop { font-size: 34px; min-height: 84px; padding: 12px 44px; }
 .cb-btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
 #topbar.cbar .stop { border-radius: 0; min-height: 64px; width: 104px; padding: 0; box-shadow: none; font-size: 22px; }
 #topbar.cbar .stop:active { transform: none; filter: brightness(.9); }
-body.demo-mode #tabs, body.demo-mode .cb-mode, body.demo-mode #btn-release { display: none !important; }
-body.demo-mode #topbar.cbar { padding: 0; min-height: 84px; }
-body.demo-mode #topbar.cbar .stop { min-height: 84px; width: 140px; font-size: 30px; }
-body.demo-mode .cb-st b { font-size: 26px; }
 @media (max-width: 1280px) { .cb-mode { display: none; } .cb-tele { gap: 14px; padding: 0 12px; } }
 @media (max-width: 1000px) { #topbar.cbar { flex-wrap: wrap; } .cb-tele { display: none; } }
-/* demo: the big title IS the state, so the bar keeps only brand, telemetry and STOP (no repetition) */
-body.demo-mode .cb-state { visibility: hidden; }
 
 /* ================= Remote tab (3D twin) ================= */
 .screen.remote { grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr); }
@@ -383,16 +348,13 @@ body.demo-mode .cb-state { visibility: hidden; }
   font-size: 14px; letter-spacing: 4px; text-transform: uppercase; color: #9aa7b4; white-space: nowrap; }
 .cb-team b { color: #f2f5f8; font-weight: 700; }
 #topbar.cbar .stop { margin: 8px 10px 8px 4px; min-height: 48px; border-radius: 8px; width: 100px; }
-body.demo-mode #topbar.cbar .stop { margin: 10px 12px 10px 6px; min-height: 64px; border-radius: 10px; }
-body.demo-mode .cb-team { font-size: 20px; letter-spacing: 6px; }
-@media (max-width: 1280px) { .cb-team { display: none; } body.demo-mode .cb-team { display: block; } }
+@media (max-width: 1280px) { .cb-team { display: none; } }
 
 /* --- UX review fixes --- */
 .reason.lock { color: var(--muted); }
 .reason.lock::before { content: "🔒 "; }
 .cb-btn.cta { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
 .cb-btn.cta:hover { background: #1d4ed8; }
-.demo-step.lvl-amber { color: #b45309; } .demo-step.lvl-red { color: var(--red); } .demo-step.lvl-grey { color: var(--muted); }
 .fchips { display: flex; gap: 6px; flex-wrap: wrap; }
 .fchip { font-size: 11.5px; padding: 1px 8px; border-radius: 10px; border: 1px solid; white-space: nowrap; }
 .fchip.ok { color: #1f7a45; border-color: #9fd6b5; background: #effaf3; }
@@ -403,18 +365,15 @@ body.demo-mode .cb-team { font-size: 20px; letter-spacing: 6px; }
 .force-gauge.secondary .fg-head b { font-size: 14px; }
 .force-gauge.secondary .fg-name { font-size: 12px; color: var(--muted); width: 100%; }
 .force-gauge.secondary .fg-bar { height: 6px; }
-.demo .force-gauge.secondary .fg-head b { font-size: 18px; }
 .stats-src { font-size: 12.5px; margin-top: 6px; }
-.demo-side .stats-src { text-align: center; }
 #jog-panel.rm-collapsible > h3 { cursor: pointer; user-select: none; }
 #jog-panel.rm-collapsible > h3::before { content: "▸ "; color: var(--muted); }
 #jog-panel.rm-collapsible.open > h3::before { content: "▾ "; }
 #jog-panel.rm-collapsible > h3::after { content: " · fine adjust"; font-weight: 400; color: var(--muted); font-size: 12px; }
 #jog-panel.rm-collapsible:not(.open) > :not(h3) { display: none; }
-/* Demo: the state text is shown big on the page, but the action it asks for (Take control, Enable, Recover)
    stays clickable in the bar */
-body.demo-mode .cb-state .cb-actions { visibility: visible; }
 /* the action the state asks for sits right next to the state text (not pushed into the middle of the bar,
    where it collided with the team name); on narrower bars the name gives way to the action */
 .cb-actions { margin-left: 14px; }
 @media (max-width: 1600px) { #topbar:has(.cb-actions > button:not(.hidden)) .cb-team { display: none; } }
+#banner-enable { order: -1; }   /* the main action first, Recover… (secondary) after it */

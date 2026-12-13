@@ -81,6 +81,9 @@ def plain_error(exc: Exception) -> str:
         return "Skill failed: " + msg.split(":", 1)[1].strip()
     if low.startswith("force limit"):
         return f"Stopped: {msg}."
+    if "modbus exception" in low:   # the tool controller (OnRobot box) refused a write, e.g. exception_code=4
+        return ("Gripper refused the command (its controller reports a fault) → press Recover…, then try again. "
+                "If it keeps failing: switch the tool power off and on at the cell.")
     if "already recording" in low:
         return "Already recording: stop the current recording first."
     if "not recording" in low:
