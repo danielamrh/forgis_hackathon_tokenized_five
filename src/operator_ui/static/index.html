@@ -63,6 +63,8 @@
       <div class="vp-head">
         <div class="seg vp-seg" id="vp-seg"><button data-v="cams" class="on">Cameras</button><button data-v="wrist">Wrist</button><button data-v="overhead">Overhead</button><button data-v="twin">3D twin</button></div>
       </div>
+      <div class="vp-main">
+        <div class="vp-stage">
       <div class="cams two vp-cams" id="vp-cams">
         <div class="cam" data-cam="cam1">
           <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>
@@ -91,6 +93,24 @@
           <div class="cam-head"><span class="cam-title">Wrist (cam1)</span><button class="btn small snap hidden" data-cam="cam1">Snapshot</button></div>
           <div class="cam-body"><img alt="wrist camera"><div class="cam-msg">Waiting for image…</div></div>
         </div>
+      </div>
+        </div>
+        <aside class="vp-force" id="vp-force" aria-label="Measured push and pull">
+          <div class="vf-label">Push / pull</div>
+          <div class="vf-value"><b id="vf-value">–</b><i>N</i></div>
+          <div class="vf-dir" id="vf-dir">–</div>
+          <div class="vf-bar" id="vf-bar">
+            <span class="vf-end top" id="vf-top">+25</span>
+            <div class="vf-track">
+              <div class="vf-over push" id="vf-over-push"></div><div class="vf-over pull" id="vf-over-pull"></div>
+              <div class="vf-fill" id="vf-fill"></div><span class="vf-zero"></span>
+              <span class="vf-lim push" id="vf-lim-push"><b></b></span><span class="vf-lim pull" id="vf-lim-pull"><b></b></span>
+            </div>
+            <span class="vf-end bottom" id="vf-bottom">−25</span>
+          </div>
+          <div class="vf-meta"><span>Grip</span><b id="vf-grip">–</b></div>
+          <div class="vf-meta"><span>Contact</span><b id="vf-contact">–</b></div>
+        </aside>
       </div>
     </div>
     <div class="panel feel">
@@ -171,56 +191,64 @@
       </div>
     </div>
 
-    <div class="panel" id="jog-panel">
-      <h3>Jog <span class="muted">small straight moves</span></h3>
-      <div class="jog-wrap">
-        <div>
-          <div class="seg" id="step-lin">
-            <span class="seg-label">Step</span>
-            <button data-v="1">1 mm</button><button data-v="5" class="on">5 mm</button><button data-v="10">10 mm</button>
+    <div class="panel acc" id="ctl-panel">
+      <button class="acc-head" id="ctl-toggle" aria-expanded="false" aria-controls="ctl-body">
+        <span class="acc-title"><b>Control</b><span class="muted">jog · gripper</span></span>
+        <span class="acc-sum" id="ctl-sum"></span>
+        <span class="acc-chev" aria-hidden="true"></span>
+      </button>
+      <div class="acc-body" id="ctl-body" hidden>
+        <div class="acc-sec" id="jog-panel">
+          <h3>Jog <span class="muted">small straight moves</span></h3>
+          <div class="jog-wrap">
+            <div>
+              <div class="seg" id="step-lin">
+                <span class="seg-label">Step</span>
+                <button data-v="1">1 mm</button><button data-v="5" class="on">5 mm</button><button data-v="10">10 mm</button>
+              </div>
+              <div class="jog-grid">
+                <button class="jog" data-axis="y" data-dir="1" data-tip="Key ↑">+Y</button>
+                <button class="jog" data-axis="z" data-dir="1" data-tip="Key Page Up">+Z ⤒</button>
+                <button class="jog" data-axis="x" data-dir="-1" data-tip="Key ←">−X</button>
+                <button class="jog" data-axis="x" data-dir="1" data-tip="Key →">+X</button>
+                <button class="jog" data-axis="y" data-dir="-1" data-tip="Key ↓">−Y</button>
+                <button class="jog" data-axis="z" data-dir="-1" data-tip="Key Page Down">−Z ⤓</button>
+              </div>
+            </div>
+            <div>
+              <div class="seg" id="step-rot">
+                <span class="seg-label">Rotate</span>
+                <button data-v="1" class="on">1°</button><button data-v="5">5°</button>
+              </div>
+              <div class="rot-grid">
+                <button class="jog" data-axis="rx" data-dir="-1">−Rx</button><button class="jog" data-axis="rx" data-dir="1">+Rx</button>
+                <button class="jog" data-axis="ry" data-dir="-1">−Ry</button><button class="jog" data-axis="ry" data-dir="1">+Ry</button>
+                <button class="jog" data-axis="rz" data-dir="-1" data-tip="Key Q">−Rz</button><button class="jog" data-axis="rz" data-dir="1" data-tip="Key E">+Rz</button>
+              </div>
+            </div>
           </div>
-          <div class="jog-grid">
-            <button class="jog" data-axis="y" data-dir="1" data-tip="Key ↑">+Y</button>
-            <button class="jog" data-axis="z" data-dir="1" data-tip="Key Page Up">+Z ⤒</button>
-            <button class="jog" data-axis="x" data-dir="-1" data-tip="Key ←">−X</button>
-            <button class="jog" data-axis="x" data-dir="1" data-tip="Key →">+X</button>
-            <button class="jog" data-axis="y" data-dir="-1" data-tip="Key ↓">−Y</button>
-            <button class="jog" data-axis="z" data-dir="-1" data-tip="Key Page Down">−Z ⤓</button>
-          </div>
+          <label class="speed">Speed <input type="range" id="speed" min="1" max="50" step="1" value="20">
+            <b id="speed-val">20</b> <i>mm/s</i> <span class="muted" id="speed-max"></span></label>
+          <div class="zfloor">Z floor: <b id="zfloor">not set</b>
+            <button id="btn-zfloor" class="btn small">Set floor = current Z</button>
+            <button id="btn-zclear" class="btn small ghost">Clear</button></div>
+          <div class="reason" id="jog-reason"></div>
+          <div class="keys muted">Keys: ←→ X · ↑↓ Y · PgUp/PgDn Z · Q/E rotate · 1/2/3 step</div>
         </div>
-        <div>
-          <div class="seg" id="step-rot">
-            <span class="seg-label">Rotate</span>
-            <button data-v="1" class="on">1°</button><button data-v="5">5°</button>
+        <div class="acc-sec" id="grip-panel">
+          <h3>Gripper <span class="muted">OnRobot RG2-FT</span></h3>
+          <div class="row">
+            <button class="btn big" id="g-open">Open</button>
+            <button class="btn big" id="g-close">Close</button>
           </div>
-          <div class="rot-grid">
-            <button class="jog" data-axis="rx" data-dir="-1">−Rx</button><button class="jog" data-axis="rx" data-dir="1">+Rx</button>
-            <button class="jog" data-axis="ry" data-dir="-1">−Ry</button><button class="jog" data-axis="ry" data-dir="1">+Ry</button>
-            <button class="jog" data-axis="rz" data-dir="-1" data-tip="Key Q">−Rz</button><button class="jog" data-axis="rz" data-dir="1" data-tip="Key E">+Rz</button>
+          <div class="row">
+            <label>Width <input type="number" id="g-w" value="10" min="0" max="100" step="1"> <i>mm</i></label>
+            <label>Force <input type="number" id="g-f" value="10" min="3" max="40" step="1"> <i>N</i></label>
+            <button class="btn" id="g-move">Go</button>
           </div>
+          <div class="reason" id="grip-reason"></div>
         </div>
       </div>
-      <label class="speed">Speed <input type="range" id="speed" min="1" max="50" step="1" value="20">
-        <b id="speed-val">20</b> <i>mm/s</i> <span class="muted" id="speed-max"></span></label>
-      <div class="zfloor">Z floor: <b id="zfloor">not set</b>
-        <button id="btn-zfloor" class="btn small">Set floor = current Z</button>
-        <button id="btn-zclear" class="btn small ghost">Clear</button></div>
-      <div class="reason" id="jog-reason"></div>
-      <div class="keys muted">Keys: ←→ X · ↑↓ Y · PgUp/PgDn Z · Q/E rotate · 1/2/3 step</div>
-    </div>
-
-    <div class="panel" id="grip-panel">
-      <h3>Gripper <span class="muted">OnRobot RG2-FT</span></h3>
-      <div class="row">
-        <button class="btn big" id="g-open">Open</button>
-        <button class="btn big" id="g-close">Close</button>
-      </div>
-      <div class="row">
-        <label>Width <input type="number" id="g-w" value="10" min="0" max="100" step="1"> <i>mm</i></label>
-        <label>Force <input type="number" id="g-f" value="10" min="3" max="40" step="1"> <i>N</i></label>
-        <button class="btn" id="g-move">Go</button>
-      </div>
-      <div class="reason" id="grip-reason"></div>
     </div>
 
     <div class="panel log-panel">

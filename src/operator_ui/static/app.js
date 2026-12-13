@@ -112,6 +112,7 @@ function render() {
   renderCell();
   renderForce();
   renderPushPull();
+  renderForceRail();
   renderTeach();
   renderLog();
   renderSkills();
@@ -483,6 +484,42 @@ function statsSource(c) {
   return S.mock ? `Simulated: ${n} run${n > 1 ? "s" : ""} on the mock robot, not the real cell`
     : `Real robot: ${n} logged run${n > 1 ? "s" : ""}${n < 10 ? " (small sample)" : ""}`;
 }
+// Force rail next to the viewport: measured push (up) / pull (down) on the same scale as the force card,
+// with the two stop limits; grip and the motor-current estimate underneath.
+function renderForceRail() {
+  const ft = S.fingertip || {}, g = S.force_guard || {};
+  const lim = ppEdit || g.pp_limits || { push: 15, pull: 40 };
+  const on = !!ft.available && ft.push_pull_n != null;
+  const v = on ? ft.push_pull_n : 0;
+  const dir = !on ? "none" : Math.abs(v) < 0.5 ? "none" : v > 0 ? "push" : "pull";
+  const over = (dir === "push" && v > lim.push) || (dir === "pull" && -v > lim.pull);
+  const rail = $("vp-force");
+  rail.className = `vp-force vf-${dir}${over ? " vf-alarm" : ""}${on ? "" : " vf-off"}`;
+  $("vf-value").textContent = on ? `${v > 0.05 ? "+" : v < -0.05 ? "−" : ""}${Math.abs(v).toFixed(1)}` : "–";
+  $("vf-dir").textContent = !on ? "no sensor" : dir === "none" ? "free" : over ? "over limit" : dir;
+  const pos = (x) => 50 - (Math.max(-PP_RANGE, Math.min(PP_RANGE, x)) / PP_RANGE) * 50;   // +range at the top (0 %)
+  const f = $("vf-fill"), a = pos(v);
+  f.style.top = `${Math.min(a, 50)}%`;
+  f.style.height = `${Math.abs(50 - a)}%`;
+  $("vf-lim-push").style.top = `${pos(lim.push)}%`;
+  $("vf-lim-pull").style.top = `${pos(-lim.pull)}%`;
+  $("vf-lim-push").querySelector("b").textContent = lim.push > PP_RANGE ? `${lim.push}↑` : lim.push;
+  $("vf-lim-pull").querySelector("b").textContent = lim.pull > PP_RANGE ? `${lim.pull}↓` : lim.pull;
+  $("vf-over-push").style.height = `${pos(lim.push)}%`;
+  $("vf-over-pull").style.top = `${pos(-lim.pull)}%`;
+  $("vf-top").textContent = `+${PP_RANGE}`;
+  $("vf-bottom").textContent = `−${PP_RANGE}`;
+  $("vf-grip").textContent = on && ft.grip_n != null ? `${Math.round(ft.grip_n)} N` : "–";
+  $("vf-contact").textContent = g.contact_n == null ? "–" : `${Math.round(g.contact_n)} N`;
+  $("vf-contact").className = g.level === "red" ? "bad" : g.level === "yellow" ? "warn" : "";
+  // what the closed Control panel shows in its header
+  const gr = S.gripper || {};
+  const why = motionBlock();
+  $("ctl-sum").textContent = (gr.width_mm == null ? "gripper –" : `gripper ${Math.round(gr.width_mm)} mm${gr.grip_detected ? " · holding" : ""}`)
+    + ` · step ${stepLin} mm` + (why ? " · 🔒" : "");
+  $("ctl-sum").title = why || "";
+}
+
 function renderLog() {
   const c = S.counters || {};
   $$(".stats-src").forEach((e) => (e.textContent = statsSource(c)));
@@ -780,21 +817,16 @@ function camLoop() {
 }
 
 // ------------------------------------------------------------------ tabs
-// Tool position, Jog and Gripper exist once and move to the tab that is shown (Cell or Remote 3D),
-// so both tabs use the same buttons, checks and keys.
-const SHARED_PANELS = ["pos-panel", "jog-panel", "grip-panel"];
-function placeSharedPanels(name) {
-  const els = SHARED_PANELS.map((id) => $(id));
-  $("jog-panel").classList.toggle("rm-collapsible", name === "remote");   // on Remote, jog is the secondary "fine adjust"
-  if (name === "remote") els.forEach((el) => $("rm-manual").appendChild(el));
-  else if (name === "cell") {
-    const anchor = document.querySelector("#screen-cell .log-panel");
-    els.forEach((el) => anchor.parentNode.insertBefore(el, anchor));
-  }
+// Control accordion (jog + gripper): closed by default, open state kept for this browser tab.
+function setControlOpen(open) {
+  $("ctl-body").hidden = !open;
+  $("ctl-toggle").setAttribute("aria-expanded", String(open));
+  $("ctl-panel").classList.toggle("open", open);
+  sessionStorage.setItem("c06_ctl_open", open ? "1" : "");
 }
-$("jog-panel").querySelector("h3").addEventListener("click", () => {
-  if ($("jog-panel").classList.contains("rm-collapsible")) $("jog-panel").classList.toggle("open");
-});
+$("ctl-toggle").onclick = () => setControlOpen($("ctl-body").hidden);
+setControlOpen(sessionStorage.getItem("c06_ctl_open") === "1");
+
 // Cell viewport: Cameras (both) | Wrist | Overhead | 3D twin. The twin's own cards (Target / Go, ports from the camera)
 // show only when they make sense. Remembered in this browser.
 const CELL_VIEWS = ["cams", "wrist", "overhead", "twin"];
@@ -815,7 +847,6 @@ function setCellView(v) {
 $$("#vp-seg button").forEach((b) => (b.onclick = () => setCellView(b.dataset.v)));
 
 function showTab(name) {
-  placeSharedPanels(name);
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
   $$("main.screen").forEach((m) => m.classList.toggle("hidden", m.id !== `screen-${name}`));
   localStorage.setItem("c06_tab", name);
