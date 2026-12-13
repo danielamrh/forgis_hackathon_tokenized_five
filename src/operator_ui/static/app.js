@@ -489,38 +489,19 @@ function statsSource(c) {
 // Force rail next to the viewport: measured push (up) / pull (down) on the same scale as the force card,
 // with the two stop limits; grip and the motor-current estimate underneath.
 function renderForceRail() {
+  // live push/pull card under Tool position (its curve is drawn in drawPlots)
   const ft = S.fingertip || {}, g = S.force_guard || {};
   const lim = ppEdit || g.pp_limits || { push: 15, pull: 40 };
   const on = !!ft.available && ft.push_pull_n != null;
   const v = on ? ft.push_pull_n : 0;
   const dir = !on ? "none" : Math.abs(v) < 0.5 ? "none" : v > 0 ? "push" : "pull";
   const over = (dir === "push" && v > lim.push) || (dir === "pull" && -v > lim.pull);
-  const rail = $("vp-force");
-  rail.className = `vp-force vf-${dir}${over ? " vf-alarm" : ""}${on ? "" : " vf-off"}`;
-  $("vf-value").textContent = on ? `${v > 0.05 ? "+" : v < -0.05 ? "−" : ""}${Math.abs(v).toFixed(1)}` : "–";
-  $("vf-dir").textContent = !on ? "no sensor" : dir === "none" ? "free" : over ? "over limit" : dir;
-  const pos = (x) => 50 - (Math.max(-PP_RANGE, Math.min(PP_RANGE, x)) / PP_RANGE) * 50;   // +range at the top (0 %)
-  const f = $("vf-fill"), a = pos(v);
-  f.style.top = `${Math.min(a, 50)}%`;
-  f.style.height = `${Math.abs(50 - a)}%`;
-  $("vf-lim-push").style.top = `${pos(lim.push)}%`;
-  $("vf-lim-pull").style.top = `${pos(-lim.pull)}%`;
-  $("vf-lim-push").querySelector("b").textContent = lim.push > PP_RANGE ? `${lim.push}↑` : lim.push;
-  $("vf-lim-pull").querySelector("b").textContent = lim.pull > PP_RANGE ? `${lim.pull}↓` : lim.pull;
-  $("vf-over-push").style.height = `${pos(lim.push)}%`;
-  $("vf-over-pull").style.top = `${pos(-lim.pull)}%`;
-  $("vf-top").textContent = `+${PP_RANGE}`;
-  $("vf-bottom").textContent = `−${PP_RANGE}`;
-  $("vf-grip").textContent = on && ft.grip_n != null ? `${Math.round(ft.grip_n)} N` : "–";
-  $("vf-contact").textContent = g.contact_n == null ? "–" : `${Math.round(g.contact_n)} N`;
-  $("vf-contact").className = g.level === "red" ? "bad" : g.level === "yellow" ? "warn" : "";
-  // live plot panel under Tool position (the curve itself is drawn in drawPlots)
   $("pl-panel").className = `panel pl-panel pl-${dir}${over ? " pl-alarm" : ""}${on ? "" : " pl-off"}`;
-  $("pl-value").textContent = $("vf-value").textContent;
-  $("pl-dir").textContent = $("vf-dir").textContent;
-  $("pl-grip").textContent = $("vf-grip").textContent;
-  $("pl-contact").textContent = $("vf-contact").textContent;
-  $("pl-contact").className = $("vf-contact").className;
+  $("pl-value").textContent = on ? `${v > 0.05 ? "+" : v < -0.05 ? "−" : ""}${Math.abs(v).toFixed(1)}` : "–";
+  $("pl-dir").textContent = !on ? "no sensor" : dir === "none" ? "free" : over ? "over limit" : dir;
+  $("pl-grip").textContent = on && ft.grip_n != null ? `${Math.round(ft.grip_n)} N` : "–";
+  $("pl-contact").textContent = g.contact_n == null ? "–" : `${Math.round(g.contact_n)} N`;
+  $("pl-contact").className = g.level === "red" ? "bad" : g.level === "yellow" ? "warn" : "";
   $("pl-lims").textContent = `stop ↑ ${lim.push} · ↓ ${lim.pull} N`;
   // what the closed Control panel shows in its header
   const gr = S.gripper || {};
