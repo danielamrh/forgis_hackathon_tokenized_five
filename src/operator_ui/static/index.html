@@ -95,21 +95,17 @@
         </div>
       </div>
         </div>
-        <aside class="vp-force" id="vp-force" aria-label="Measured push and pull">
-          <div class="vf-label">Push / pull</div>
-          <div class="vf-value"><b id="vf-value">–</b><i>N</i></div>
-          <div class="vf-dir" id="vf-dir">–</div>
-          <div class="vf-bar" id="vf-bar">
-            <span class="vf-end top" id="vf-top">+25</span>
-            <div class="vf-track">
-              <div class="vf-over push" id="vf-over-push"></div><div class="vf-over pull" id="vf-over-pull"></div>
-              <div class="vf-fill" id="vf-fill"></div><span class="vf-zero"></span>
-              <span class="vf-lim push" id="vf-lim-push"><b></b></span><span class="vf-lim pull" id="vf-lim-pull"><b></b></span>
-            </div>
-            <span class="vf-end bottom" id="vf-bottom">−25</span>
+        <aside class="vp-force" id="vp-force" aria-label="Measured push and pull, live">
+          <div class="vf-head">
+            <span class="vf-title">Push / pull <span class="muted">live · 10 s</span></span>
+            <span class="vf-pill"><b id="vf-value">–</b><i>N</i><span class="vf-dir" id="vf-dir">–</span></span>
           </div>
-          <div class="vf-meta"><span>Grip</span><b id="vf-grip">–</b></div>
-          <div class="vf-meta"><span>Contact</span><b id="vf-contact">–</b></div>
+          <div class="vf-plot"><canvas data-plot="pp-live"></canvas></div>
+          <div class="vf-foot">
+            <span>Grip <b id="vf-grip">–</b></span>
+            <span>Contact est. <b id="vf-contact">–</b></span>
+            <span class="vf-lims" id="vf-lims"></span>
+          </div>
         </aside>
       </div>
     </div>

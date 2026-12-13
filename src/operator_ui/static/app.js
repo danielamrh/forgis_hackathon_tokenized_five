@@ -493,25 +493,13 @@ function renderForceRail() {
   const v = on ? ft.push_pull_n : 0;
   const dir = !on ? "none" : Math.abs(v) < 0.5 ? "none" : v > 0 ? "push" : "pull";
   const over = (dir === "push" && v > lim.push) || (dir === "pull" && -v > lim.pull);
-  const rail = $("vp-force");
-  rail.className = `vp-force vf-${dir}${over ? " vf-alarm" : ""}${on ? "" : " vf-off"}`;
+  $("vp-force").className = `vp-force vf-${dir}${over ? " vf-alarm" : ""}${on ? "" : " vf-off"}`;
   $("vf-value").textContent = on ? `${v > 0.05 ? "+" : v < -0.05 ? "−" : ""}${Math.abs(v).toFixed(1)}` : "–";
   $("vf-dir").textContent = !on ? "no sensor" : dir === "none" ? "free" : over ? "over limit" : dir;
-  const pos = (x) => 50 - (Math.max(-PP_RANGE, Math.min(PP_RANGE, x)) / PP_RANGE) * 50;   // +range at the top (0 %)
-  const f = $("vf-fill"), a = pos(v);
-  f.style.top = `${Math.min(a, 50)}%`;
-  f.style.height = `${Math.abs(50 - a)}%`;
-  $("vf-lim-push").style.top = `${pos(lim.push)}%`;
-  $("vf-lim-pull").style.top = `${pos(-lim.pull)}%`;
-  $("vf-lim-push").querySelector("b").textContent = lim.push > PP_RANGE ? `${lim.push}↑` : lim.push;
-  $("vf-lim-pull").querySelector("b").textContent = lim.pull > PP_RANGE ? `${lim.pull}↓` : lim.pull;
-  $("vf-over-push").style.height = `${pos(lim.push)}%`;
-  $("vf-over-pull").style.top = `${pos(-lim.pull)}%`;
-  $("vf-top").textContent = `+${PP_RANGE}`;
-  $("vf-bottom").textContent = `−${PP_RANGE}`;
   $("vf-grip").textContent = on && ft.grip_n != null ? `${Math.round(ft.grip_n)} N` : "–";
   $("vf-contact").textContent = g.contact_n == null ? "–" : `${Math.round(g.contact_n)} N`;
   $("vf-contact").className = g.level === "red" ? "bad" : g.level === "yellow" ? "warn" : "";
+  $("vf-lims").textContent = `stop ↑ ${lim.push} · ↓ ${lim.pull} N`;
   // what the closed Control panel shows in its header
   const gr = S.gripper || {};
   const why = motionBlock();
@@ -675,6 +663,7 @@ function renderRecord() {
 const COLORS = ["#d0312d", "#1f9d55", "#2563eb", "#1d232b", "#d98a00", "#7c3aed"];
 function drawPlots() {
   const now = Date.now() / 1000;
+  $$('canvas[data-plot="pp-live"]').forEach((cv) => { if (cv.offsetParent) drawPushPull(cv, now); });   // tile next to the cameras
   $$('canvas[data-plot="main"]').forEach((cv) => {
     if (!cv.offsetParent) return; // hidden screen
     let series, names, unit, dashed = 0;
@@ -715,7 +704,7 @@ function drawPlots() {
 function drawPushPull(cv, now) {
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth, h = cv.clientHeight;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
@@ -769,7 +758,7 @@ function drawPushPull(cv, now) {
 function drawLines(cv, series, now, unit, emptyMsg, fixedRange, colors = COLORS, dashed = 0) {
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth, h = cv.clientHeight;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
