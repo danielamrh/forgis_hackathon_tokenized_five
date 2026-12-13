@@ -195,3 +195,43 @@ def test_the_gripper_is_asked_again_when_it_stayed_open(monkeypatch, capsys):
             return {"width": self.width, "grip_detected": self.width < 0.05}
     hand = Hand()
     assert rp.close_gripper(hand, 20) and hand.asked == 2 and "something gripped" in capsys.readouterr().out
+
+
+SFP = "pull the SFP end out of its holder"
+
+
+class Servo(Mover):
+    """Follows servo targets at once."""
+
+    def servo_start(self):
+        return "on"
+
+    def servo_stop(self):
+        return "off"
+
+    def servo(self, times, positions):
+        self.joints = list(positions[min(5, len(positions) - 1)])
+
+
+def test_the_model_pulls_until_the_plug_is_out_and_never_opens():
+    import types
+    up = np.array([0, 0.03, 0, 0, 0, 0])                                  # J2 lifts
+    arm = Servo(rp.pickup_of(SFP)["start_joints"])
+    eyes = types.SimpleNamespace(look=lambda: {"at": time.monotonic(), "joints": np.array(arm.joints)})
+    grip = types.SimpleNamespace(closed=True, want=lambda a: pytest.fail("the gripper must not move while pulling"))
+    args = types.SimpleNamespace(max_delta_deg=12, max_force=60, max_touch=20, seconds=8, every=0.05, floor=0.0, task=SFP,
+                                 stop_at_close=True)
+    caps = {"joint_min": [-7] * 6, "joint_max": [7] * 6}
+    model = lambda seen, task: (np.array([seen["joints"] + up * (k + 1) / 16 for k in range(16)]), np.zeros(16))  # noqa: E731
+    start = rp.fingertips(arm.joints)
+    assert rp.drive(arm, arm, eyes, model, args, caps, grip, None, 0.028) == rp.PULLED
+    assert 0.028 <= np.linalg.norm(rp.fingertips(arm.joints) - start) < 0.045
+
+
+def test_pull_in_a_line():
+    arm, moves = Mover(rp.pickup_of(SFP)["start_joints"]), []
+    arm.move_l = lambda pose, speed: moves.append((pose, speed))
+    at = arm.state()["tcp_pose"]
+    assert rp.pull_in_a_line(arm, arm, rp.pickup_of(SFP)["pull_mm"], 60) == rp.PULLED
+    (pose, speed), = moves
+    assert 1000 * (np.array(pose[:3]) - at[:3]) == pytest.approx([7, 23, 18]) and pose[3:] == at[3:] and speed == rp.PULL_SPEED

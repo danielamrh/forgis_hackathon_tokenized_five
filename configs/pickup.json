@@ -2,6 +2,7 @@
   "server": "127.0.0.1:5555",
   "A": {
     "task": "pull the SFP end out of its holder",
+    "pull_mm": [7, 23, 18],
     "start_joints": [-0.9599, -0.7732, -1.3403, 2.9354, 0.4886, 4.2355],
     "max_delta_deg": 12.0,
     "floor_m": 0.020,
@@ -13,6 +14,7 @@
   "B": {
     "task": "pick up the SC connector",
     "straight_down": true,
+    "pull_mm": [0, 60, 0],
     "start_joints": [-1.1817, -0.7115, -1.3110, 3.1655, 0.6154, 3.9026],
     "max_delta_deg": 25.0,
     "floor_m": 0.008,

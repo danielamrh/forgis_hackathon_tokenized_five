@@ -49,6 +49,8 @@ CLOSE_ABOVE, OPEN_BELOW = 0.7, 0.3  # the gripper's action, 0 open .. 1 close; i
 PRESS_S = 0.25  # the motor estimate must stay above --max-force this long: in good recordings it jumps to 75 N for 0.03 s
 NEAR_M = 0.004  # this close to where the model wants to close: the arm has arrived
 TOUCH_S = 0.08  # the same for the fingertip sensors, which measure
+PULLED = "the plug is pulled out far enough"
+PULL_SPEED = 0.01  # m/s
 ARRIVED = "the model wants to close the gripper here"
 SLIDE_MAX_MM, SLIDE_SPEED = 15, 0.01  # m/s
 PICKUP = Path(__file__).resolve().parents[1] / "configs" / "pickup.json"
@@ -362,7 +364,28 @@ class Gripper:
             print("gripper:", error)
 
 
-def drive(cell, guarded, eyes, model, args, caps, gripper, touch=None):
+def pickup_of(task):
+    """What configs/pickup.json says about this task; empty when it isn't there."""
+    entries = json.loads(PICKUP.read_text(encoding="utf-8")).values()
+    return next((e for e in entries if isinstance(e, dict) and e["task"] == task), {})
+
+
+def pull_in_a_line(cell, guarded, pull_mm, max_force):
+    """Straight along the recordings' pull-out. Returns why it was stopped, or PULLED."""
+    state = cell.state()
+    pose = list(state["tcp_pose"])
+    print(f"pulling in a straight line: X {pull_mm[0]:+} Y {pull_mm[1]:+} Z {pull_mm[2]:+} mm")
+    guard = Guard(guarded, force_of(state), max_force)
+    try:
+        cell.move_l([p + mm / 1000 for p, mm in zip(pose, pull_mm)] + pose[3:], speed=PULL_SPEED)
+    except Exception as error:
+        return guard.why or str(error)
+    finally:
+        guard.done.set()
+    return guard.why or PULLED
+
+
+def drive(cell, guarded, eyes, model, args, caps, gripper, touch=None, pull_m=None):
     """The loop: look, ask, send the targets that are still to come. Returns why it ended."""
     guard = None
     try:
@@ -374,18 +397,20 @@ def drive(cell, guarded, eyes, model, args, caps, gripper, touch=None):
         low = np.maximum(start - delta, caps["joint_min"])
         high = np.minimum(start + delta, caps["joint_max"])
         guard = Guard(guarded, force_of(state), args.max_force, touch, args.max_touch,
-                      lambda: gripper is None or not gripper.closed)
+                      lambda: pull_m is None and (gripper is None or not gripper.closed))
         if guard.rest is None:
             print("WARNING: no force estimate from this arm, --max-force does nothing")
         began, turns, slowest, said, vote = time.monotonic(), 0, 0.0, [], CloseVote(args.every)
         while guard.why is None and time.monotonic() - began < args.seconds:
             seen = eyes.look()
             targets, closing = model(seen, args.task)
+            if pull_m is not None and np.linalg.norm(fingertips(seen["joints"]) - fingertips(start)) >= pull_m:
+                return guard.why or PULLED
             jump = np.abs(targets - seen["joints"]).max()
             if jump > JUMP_RAD:
                 return f"the model asked for a jump of {math.degrees(jump):.0f} deg"
             elapsed = time.monotonic() - seen["at"]
-            if args.stop_at_close and vote.arrived(closing, targets, seen["joints"], elapsed):
+            if args.stop_at_close and pull_m is None and vote.arrived(closing, targets, seen["joints"], elapsed):
                 cell.servo([0.3], [list(cell.state()["position"])])
                 time.sleep(0.4)  # the arm comes to rest
                 return guard.why or ARRIVED
@@ -399,7 +424,7 @@ def drive(cell, guarded, eyes, model, args, caps, gripper, touch=None):
             if notes != said:
                 print("; ".join(notes) or "free again")
                 said = notes
-            if gripper is not None and not args.stop_at_close:
+            if gripper is not None and pull_m is None and not args.stop_at_close:
                 due = min(int(elapsed / STEP_S), HORIZON - 1)
                 gripper.want(closing[due])
             turns, slowest = turns + 1, max(slowest, elapsed)
@@ -457,7 +482,7 @@ def go_to_start(cell, guarded, end, touch):
 def over_the_plug(cell, guarded, task, touch):
     """Back over the recordings' gripping point, at this height. Only for plugs the recordings took straight from above:
     there the model drifts sideways. Returns why it may not close, or None."""
-    entry = next((e for e in json.loads(PICKUP.read_text(encoding="utf-8")).values() if isinstance(e, dict) and e["task"] == task), {})
+    entry = pickup_of(task)
     if not entry.get("straight_down"):
         return None
     pose = list(cell.state()["tcp_pose"])
@@ -529,9 +554,14 @@ def main():
     parser.add_argument("--image-size", type=int, nargs=2, default=[640, 480], help="the dataset's width and height")
     parser.add_argument("--go-to-start", choices=["A", "B"], help="first go where the recordings began: A SFP, B SC")
     parser.add_argument("--stop-at-close", action="store_true", help="stand still where the model wants to close; then close, unless --no-gripper")
+    parser.add_argument("--pull", choices=["model", "line"], help="after gripping pull the plug out: the model, or a straight line as in the recordings")
     parser.add_argument("--no-gripper", action="store_true", help="never move the gripper")
     parser.add_argument("--dry-run", action="store_true", help="ask the model three times, move nothing")
     args = parser.parse_args()
+    if args.pull:
+        args.stop_at_close = True
+        if args.no_gripper or "pull_mm" not in pickup_of(args.task):
+            raise SystemExit("--pull needs the gripper and a task from configs/pickup.json")
     token = os.environ.get("CELL_TOKEN")
     if not token:
         raise SystemExit('CELL_TOKEN is not set: $env:CELL_TOKEN = "..."')
@@ -601,7 +631,21 @@ def main():
         raise SystemExit(f"not closing: {problem}")
     if gripper is not None:
         print("closing the gripper, the arm stands still")
-        close_gripper(cell, args.force)
+        gripped_at = cell.state()["tcp_pose"][:3]
+        held = close_gripper(cell, args.force)
+        if not args.pull:
+            return
+        if not held:
+            raise SystemExit("nothing gripped: not pulling")
+        pull_mm = pickup_of(args.task)["pull_mm"]
+        if args.pull == "line":
+            why = pull_in_a_line(cell, guarded, pull_mm, args.max_force)
+        else:
+            print("the model pulls now")
+            why = drive(cell, guarded, eyes, model, args, caps, gripper, None, 0.95 * float(np.linalg.norm(pull_mm)) / 1000)
+        print("ended:", why)
+        fingers, pose = cell.gripper_state(), cell.state()["tcp_pose"]
+        print(f"moved {1000 * math.dist(pose[:3], gripped_at):.0f} of {np.linalg.norm(pull_mm):.0f} mm, fingers {1000 * fingers['width']:.1f} mm apart. The gripper stays closed")
 
 
 if __name__ == "__main__":
