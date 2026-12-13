@@ -436,19 +436,25 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 .pp-lim.pull.beyond b { left: 3px; transform: none; }
 .pp-lim.push.beyond b { left: auto; right: 3px; transform: none; }
 
-/* --- top bar v3: brand top left, telemetry centred, state + its action on the right next to control and STOP --- */
-.cb-brand { flex-direction: row; align-items: center; gap: 11px; padding: 0 22px 0 18px; min-width: 0; border-right: 1px solid #1f2731; }
-.cb-mark { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 2px 6px rgba(99, 102, 241, .35)); }
-.cb-name { display: flex; flex-direction: column; line-height: 1.02; }
-.cb-name span { font-size: 10px; font-weight: 600; letter-spacing: 3.2px; text-transform: uppercase; color: #8794a1; }
-.cb-name b { font-size: 18px; font-weight: 800; letter-spacing: 5px; text-transform: uppercase; color: #f4f6f8; }
-.cb-cell { font: 600 11px ui-monospace, "Cascadia Mono", Consolas, monospace; color: #a9b7c4; border: 1px solid #2c3743;
-  border-radius: 5px; padding: 2px 7px; margin-left: 4px; letter-spacing: .5px; }
-.cb-tele { flex: 1; justify-content: center; border-left: none; }
+/* --- top bar v4: C-06 left, TOKENIZED FIVE centred in the free space (never under the controls),
+   telemetry + state with its action on the right next to control and STOP --- */
+.cb-brand { min-width: 0; padding: 0 20px; }
+.cb-brand b { font-size: 15px; }
+.cb-team { flex: 1; display: flex; align-items: center; justify-content: center; gap: .6em; min-width: 0; padding: 0 16px;
+  font-size: 14px; letter-spacing: 4px; text-transform: uppercase; color: #9aa7b4; white-space: nowrap; pointer-events: none; }
+.cb-team b { color: #f2f5f8; font-weight: 700; }
+.cb-tele { flex: none; border-left: 1px solid #1f2731; }
 .cb-mode { border-left: 1px solid #1f2731; }
 .cb-state { flex: none; border-left: 1px solid #1f2731; padding: 8px 18px; gap: 11px; max-width: 46vw; }
 .cb-st b { font-size: 18px; }
 .cb-actions { margin-left: 8px; }
 .cb-control { border-left: 1px solid #1f2731; padding: 0 12px; }
-@media (max-width: 1280px) { .cb-cell { display: none; } }
-@media (max-width: 1000px) { .cb-name span { font-size: 8.5px; letter-spacing: 2.2px; } .cb-name b { font-size: 15px; letter-spacing: 3.5px; } .cb-brand { padding: 0 14px; } .cb-state { margin-left: auto; } }
+@media (max-width: 1000px) { .cb-team { font-size: 11px; letter-spacing: 2px; } }
+
+/* exact centre of the bar (set by placeTeam() in app.js when the middle is free) */
+.cb-team.abs { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 0; }
+.cb-team.abs + * { margin-left: auto; }
+
+/* telemetry now sits left (after C-06): a separator on its right instead of its left */
+.cb-tele { border-left: 1px solid #1f2731; border-right: 1px solid #1f2731; }
+.cb-mode { border-left: 1px solid #1f2731; }

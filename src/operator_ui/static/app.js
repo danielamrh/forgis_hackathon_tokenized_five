@@ -124,6 +124,31 @@ function render() {
   }
 }
 
+// TOKENIZED FIVE sits exactly in the middle of the bar whenever that spot is free; when the controls on the right
+// reach into the middle (narrow window, long state text) it falls back to the centre of the free space instead.
+function placeTeam() {
+  const bar = $("topbar"), team = document.querySelector(".cb-team");
+  if (!bar || !team) return;
+  team.classList.remove("abs");
+  const range = document.createRange();
+  range.selectNodeContents(team);
+  const w = range.getBoundingClientRect().width;
+  const B = bar.getBoundingClientRect();
+  let leftEdge = B.left;
+  for (let el = team.previousElementSibling; el; el = el.previousElementSibling) {
+    const r = el.getBoundingClientRect();
+    if (r.width) { leftEdge = r.right; break; }
+  }
+  let rightEdge = B.right;
+  for (let el = team.nextElementSibling; el; el = el.nextElementSibling) {
+    const r = el.getBoundingClientRect();
+    if (r.width) { rightEdge = r.left; break; }
+  }
+  const mid = B.left + B.width / 2;
+  team.classList.toggle("abs", mid - w / 2 > leftEdge + 16 && mid + w / 2 < rightEdge - 16);
+}
+window.addEventListener("resize", placeTeam);
+
 function renderTop() {
   const st = S.status, sk = S.skill || {}, L = S.lock;
   // ---- state: one place, large. A running skill shows its step ("Inserting · End A · try 2").
@@ -145,6 +170,7 @@ function renderTop() {
   $("status-text").textContent = big;
   $("status-next").textContent = sub;
   $("topbar").className = `cbar state-${st.level}`;
+  placeTeam();
 
   // ---- telemetry: real numbers with units
   const age = S.age_s;
