@@ -811,36 +811,62 @@ accordion("ctl");
 accordion("log");
 accordion("fh");
 
-// Cell viewport: Wrist, Overhead and 3D twin are on/off toggles (all on by default), shown side by side.
-// The twin's own cards (Target / Go, ports from the camera) show only when they make sense. Remembered in this browser.
-const CELL_VIEWS = ["wrist", "overhead", "twin"];
-let cellViews = (() => {
-  try { const v = JSON.parse(localStorage.getItem("c06_views") || "null"); if (Array.isArray(v) && v.length) return new Set(v.filter((x) => CELL_VIEWS.includes(x))); } catch (e) { /* default */ }
-  return new Set(CELL_VIEWS);
+// Cell stage: one hero view (3D twin by default) and the other views as live insets on the right edge.
+// Click an inset: it swaps with the hero. The eye on an inset hides it; a chip at the bottom brings it back.
+// Remembered in this browser.
+const STAGE_VIEWS = ["twin", "wrist", "overhead"];
+const STAGE_LABEL = { twin: "3D twin", wrist: "Wrist", overhead: "Overhead" };
+let stageHero = STAGE_VIEWS.includes(localStorage.getItem("c06_hero")) ? localStorage.getItem("c06_hero") : "twin";
+let stageHidden = (() => {
+  try { return new Set((JSON.parse(localStorage.getItem("c06_hidden") || "[]")).filter((v) => STAGE_VIEWS.includes(v))); } catch (e) { return new Set(); }
 })();
-function applyCellViews() {
-  if (!cellViews.size) cellViews.add("wrist");
-  localStorage.setItem("c06_views", JSON.stringify([...cellViews]));
-  $$("#vp-seg button").forEach((b) => { const on = cellViews.has(b.dataset.v); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
-  const grid = $("vp-cams");
-  grid.querySelector('.cam[data-cam="cam1"]').classList.toggle("hidden", !cellViews.has("wrist"));
-  grid.querySelector('.cam[data-cam="cam2"]').classList.toggle("hidden", !cellViews.has("overhead"));
-  $("vp-twin").classList.toggle("hidden", !cellViews.has("twin"));
-  const camsOn = (cellViews.has("wrist") ? 1 : 0) + (cellViews.has("overhead") ? 1 : 0);
-  grid.style.gridTemplateColumns = `repeat(${Math.max(1, camsOn)}, minmax(0, 1fr))`;   // cameras side by side, twin below
-  grid.classList.toggle("single", cellViews.size === 1);
-  grid.classList.toggle("multi", cellViews.size > 1);
-  $("vp-twin").classList.toggle("with-pip", !cellViews.has("wrist"));          // live wrist inset only if the wrist tile is off
-  CELL_VIEWS.forEach((x) => document.body.classList.toggle(`view-${x}`, cellViews.has(x)));
+const stageTile = (v) => (v === "twin" ? $("vp-twin") : $("vp-cams").querySelector(`.cam[data-cam="${v === "wrist" ? "cam1" : "cam2"}"]`));
+function setupStageTiles() {
+  STAGE_VIEWS.forEach((v) => {
+    const t = stageTile(v);
+    t.dataset.view = v;
+    if (t.querySelector(":scope > .tile-hit")) return;
+    const hit = document.createElement("button");
+    hit.className = "tile-hit";
+    hit.title = `Show ${STAGE_LABEL[v]} large`;
+    hit.setAttribute("aria-label", `Show ${STAGE_LABEL[v]} large`);
+    hit.onclick = () => { stageHero = v; applyStage(); };
+    const hide = document.createElement("button");
+    hide.className = "tile-hide";
+    hide.title = `Hide ${STAGE_LABEL[v]}`;
+    hide.setAttribute("aria-label", `Hide ${STAGE_LABEL[v]}`);
+    hide.onclick = (e) => { e.stopPropagation(); stageHidden.add(v); applyStage(); };
+    t.append(hit, hide);
+  });
+}
+function applyStage() {
+  stageHidden.delete(stageHero);                                     // the hero is never hidden
+  localStorage.setItem("c06_hero", stageHero);
+  localStorage.setItem("c06_hidden", JSON.stringify([...stageHidden]));
+  let slot = 1;
+  STAGE_VIEWS.forEach((v) => {
+    const t = stageTile(v);
+    t.classList.remove("slot-hero", "slot-in1", "slot-in2", "slot-off", "hidden");
+    if (v === stageHero) t.classList.add("slot-hero");
+    else if (stageHidden.has(v)) t.classList.add("slot-off");
+    else t.classList.add(`slot-in${slot++}`);
+  });
+  const chips = [...stageHidden].map((v) => `<button class="stage-chip" data-v="${v}" title="Show ${STAGE_LABEL[v]} again">${STAGE_LABEL[v]}</button>`).join("");
+  setHtml($("stage-chips"), chips);
+  $("stage-chips").querySelectorAll(".stage-chip").forEach((c) => (c.onclick = () => { stageHidden.delete(c.dataset.v); applyStage(); }));
+  STAGE_VIEWS.forEach((x) => document.body.classList.toggle(`view-${x}`, x === stageHero || !stageHidden.has(x)));
+  placeInsets();
   if (window.c06vision) window.c06vision.render();
 }
-function toggleCellView(v) {
-  if (cellViews.has(v)) { if (cellViews.size > 1) cellViews.delete(v); else { toast("At least one view stays on."); return; } }
-  else cellViews.add(v);
-  applyCellViews();
+// the second inset sits right under the first one (their size follows the stage width)
+function placeInsets() {
+  const a = $("vp-cams").querySelector(".slot-in1"), b = $("vp-cams").querySelector(".slot-in2");
+  if (b) b.style.top = a ? `${a.offsetTop + a.offsetHeight + 12}px` : "";
+  $("vp-cams").querySelectorAll(":scope > .cam, :scope > .vp-twin").forEach((t) => { if (!t.classList.contains("slot-in2")) t.style.top = ""; });
 }
-function showCellView(v) { if (!cellViews.has(v)) { cellViews.add(v); applyCellViews(); } }
-$$("#vp-seg button").forEach((b) => (b.onclick = () => toggleCellView(b.dataset.v)));
+window.addEventListener("resize", placeInsets);
+function showCellView(v) { if (stageHidden.has(v)) { stageHidden.delete(v); applyStage(); } }
+setupStageTiles();
 
 function showTab(name) {
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
@@ -1169,12 +1195,12 @@ document.addEventListener("keydown", (e) => {
 });
 
 // helpers for remote.js (the 3D Remote tab is an ES module)
-window.c06 = { status: () => S, api, toast, modal, motionBlock, driverBlock, showView: showCellView, views: () => [...cellViews] };
+window.c06 = { status: () => S, api, toast, modal, motionBlock, driverBlock, showView: showCellView, views: () => STAGE_VIEWS.filter((v) => !stageHidden.has(v)) };
 
 // ------------------------------------------------------------------ start
 connectWs();
 setInterval(camLoop, 333);
 const savedTab = localStorage.getItem("c06_tab");
-if (savedTab === "remote") cellViews.add("twin");                         // the old Remote 3D tab is now the Cell twin tile
-applyCellViews();
+if (savedTab === "remote") stageHero = "twin";                           // the old Remote 3D tab: the twin as hero
+applyStage();
 showTab(savedTab && $(`screen-${savedTab}`) ? savedTab : "cell");

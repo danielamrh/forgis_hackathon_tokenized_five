@@ -60,12 +60,10 @@
 <main id="screen-cell" class="screen">
   <section class="left">
     <div class="panel viewport" id="cell-view">
-      <div class="vp-head">
-        <div class="vp-toggles" id="vp-seg" role="group" aria-label="Show or hide views"><button data-v="wrist" class="on" aria-pressed="true">Wrist</button><button data-v="overhead" class="on" aria-pressed="true">Overhead</button><button data-v="twin" class="on" aria-pressed="true">3D twin</button></div><span class="vp-hint muted">click to show or hide</span>
-      </div>
       <div class="vp-main">
         <div class="vp-stage">
-      <div class="cams two vp-cams" id="vp-cams">
+      <div class="stage" id="vp-cams">
+        <div class="stage-chips" id="stage-chips" aria-label="Hidden views"></div>
         <div class="cam" data-cam="cam1">
           <div class="cam-head"><span class="cam-title">Wrist (cam1)</span>
             <button class="btn small snap" data-cam="cam1">Snapshot</button></div>

@@ -541,3 +541,49 @@ body:not(.view-twin):not(.view-overhead) .ctx-vision { display: none !important;
 .fh-body { padding: 12px 16px 14px; }
 .fh-body .fh-controls { margin: 0 0 10px; flex-wrap: wrap; }
 .acc-sum.rec { color: #d0312d; font-weight: 600; }
+
+/* --- Cell stage: hero view + live insets (mission-control look) --- */
+.viewport { padding: 10px; }
+.stage { position: relative; height: clamp(440px, 66vh, 760px); border-radius: 10px; overflow: hidden; background: #0f1419; }
+.stage > .cam, .stage > .vp-twin { position: absolute; margin: 0; border: 0; border-radius: 0; overflow: hidden; background: #0b0e12;
+  transition: top .25s ease, right .25s ease, width .25s ease, height .25s ease, box-shadow .2s; }
+.stage .slot-hero { inset: 0; z-index: 1; }
+.stage .slot-in1, .stage .slot-in2 { right: 14px; width: 27%; aspect-ratio: 4 / 3; height: auto; z-index: 5; border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.18); }
+.stage .slot-in1 { top: 62px; }
+.stage .slot-off { display: none !important; }
+/* cameras on the stage: the title becomes an overlay with a live dot, the image fills the tile */
+.stage .cam { display: flex; flex-direction: column; }
+.stage .cam .cam-head { position: absolute; top: 0; left: 0; right: 0; z-index: 2; padding: 8px 12px; border: 0;
+  background: linear-gradient(rgba(0,0,0,.6), rgba(0,0,0,0)); color: #fff; }
+.stage .cam .cam-title { font-size: 13px; font-weight: 600; letter-spacing: .2px; color: #fff; }
+.stage .cam .cam-title::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ff3b30;
+  margin-right: 7px; vertical-align: 1px; box-shadow: 0 0 0 3px rgba(255,59,48,.25); animation: live-dot 1.6s ease-in-out infinite; }
+@keyframes live-dot { 50% { opacity: .35; } }
+.stage .cam .cam-head .snap { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.3); }
+.stage .slot-in1 .snap, .stage .slot-in2 .snap { display: none; }
+.stage .slot-in1 .cam-head, .stage .slot-in2 .cam-head { padding: 6px 9px; }
+.stage .slot-in1 .cam-title, .stage .slot-in2 .cam-title { font-size: 11.5px; }
+.stage .cam .cam-body { flex: 1; height: 100%; aspect-ratio: auto; max-height: none; background: #0b0e12; }
+/* the twin on the stage */
+.stage > .vp-twin .rm-view { position: absolute; inset: 0; height: auto; min-height: 0; border-radius: 0; }
+.stage .vp-pip { display: none !important; }
+.stage .slot-in1 .rm-top, .stage .slot-in2 .rm-top, .stage .slot-in1 .rm-bottom, .stage .slot-in2 .rm-bottom { display: none; }
+.stage .slot-hero.vp-twin .rm-legend { display: none; }
+/* inset controls: click = swap with the hero, eye = hide */
+.stage .tile-hit { display: none; position: absolute; inset: 0; z-index: 6; border: 0; background: transparent; cursor: zoom-in; }
+.stage .slot-in1 .tile-hit, .stage .slot-in2 .tile-hit { display: block; }
+.stage .tile-hide { display: none; position: absolute; top: 6px; right: 6px; z-index: 7; width: 26px; height: 26px; border-radius: 7px;
+  border: 0; cursor: pointer; background: rgba(15,20,25,.7); opacity: 0; transition: opacity .15s; }
+.stage .tile-hide::before { content: ""; position: absolute; inset: 6px; background: #fff;
+  -webkit-mask: var(--eye-off) center / contain no-repeat; mask: var(--eye-off) center / contain no-repeat; }
+.stage .slot-in1 .tile-hide, .stage .slot-in2 .tile-hide { display: block; }
+.stage .slot-in1:hover .tile-hide, .stage .slot-in2:hover .tile-hide, .stage .tile-hide:focus-visible { opacity: 1; }
+.stage .slot-in1:hover, .stage .slot-in2:hover { box-shadow: 0 12px 32px rgba(0,0,0,.5), 0 0 0 2px #3b82f6; }
+/* chips for hidden views */
+.stage-chips { position: absolute; right: 14px; bottom: 12px; z-index: 8; display: flex; gap: 6px; }
+.stage-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 20px; font-size: 12px; font-weight: 600;
+  border: 1px solid rgba(255,255,255,.25); background: rgba(15,20,25,.72); color: #e8edf2; cursor: pointer; backdrop-filter: blur(4px); }
+.stage-chip::before { content: ""; width: 13px; height: 13px; background: currentColor;
+  -webkit-mask: var(--eye) center / contain no-repeat; mask: var(--eye) center / contain no-repeat; }
+.stage-chip:hover { border-color: #3b82f6; }
