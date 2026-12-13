@@ -380,3 +380,22 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 
 /* the state is the most important text in the bar: it never gets cut to "Motors …" */
 .cb-st { flex-shrink: 0; }
+
+/* --- port vision (overhead camera) --- */
+.vis-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.cam-body.vis-picking { cursor: crosshair; outline: 3px solid #2563eb; outline-offset: -3px; }
+.vis-port rect { fill: none; stroke-width: 2.5; }
+.vis-port.ok rect { stroke: #22c55e; }
+.vis-port.lost rect { stroke: #f59e0b; stroke-dasharray: 5 4; }
+.vis-port text { font: 600 12px system-ui, sans-serif; fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.75); stroke-width: 3px; }
+.vis-cal line { stroke: #22d3ee; stroke-width: 2; }
+.vis-hint rect { fill: rgba(37,99,235,.92); }
+.vis-hint text { font: 600 12.5px system-ui, sans-serif; fill: #fff; }
+.vis-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.vis-table th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 2px 4px; }
+.vis-table td { padding: 4px; border-top: 1px solid var(--line); }
+.vis-table .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.vis-ok { color: #1f7a45; font-weight: 600; } .vis-lost { color: #9a4a06; font-weight: 600; }
+.vis-cal-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 6px; font-size: 13px; }
+.vis-picking-row { background: #eaf1ff; border: 1px solid #b9cdf6; border-radius: 6px; padding: 6px 10px; margin-bottom: 8px;
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }

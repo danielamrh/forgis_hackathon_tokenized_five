@@ -316,6 +316,32 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         except Refused as e:
             return err(409, str(e))
 
+    # ---------------------------------------------------------------- port vision (sends nothing to the robot)
+    def local_action(body: dict, fn):
+        """Changes only this UI's own files: driver only when someone can drive; in monitor mode anyone."""
+        if not settings.read_only:
+            return driver_action(body, fn)
+        try:
+            return {"ok": True, "result": fn(who(body)[1])}
+        except Refused as e:
+            return err(409, str(e))
+
+    @app.post("/api/vision/teach")
+    def vision_teach(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.vision_teach(n, str(body.get("name", "")), body.get("u"), body.get("v")))
+
+    @app.post("/api/vision/forget")
+    def vision_forget(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.vision_delete(n, str(body.get("name", ""))))
+
+    @app.post("/api/vision/point")
+    def vision_point(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.vision_add_point(n, body.get("u"), body.get("v")))
+
+    @app.post("/api/vision/clear")
+    def vision_clear(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.vision_clear(n))
+
     # ---------------------------------------------------------------- mock only
     @app.post("/api/mock/inject")
     def inject(body: dict = Body(...)):

@@ -151,6 +151,83 @@ world.add(line);
 const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(), 0.05, 0x2563eb, 0.02, 0.012);
 world.add(arrow);
 
+// ---------------------------------------------------------------- ports seen by the overhead camera (backend vision)
+// Marker = small box at the port's x/y/z (camera x/y via the calibration, z from the taught pose) + a pin to the
+// table + a label. Double-click a marker: the target goes 60 mm above it (then check + Go as usual).
+const portGroup = new THREE.Group();
+world.add(portGroup);
+const portMarks = {};
+const PORT_APPROACH_M = 0.06;
+function labelSprite(text) {
+  const cv = document.createElement("canvas");
+  cv.width = 512; cv.height = 96;
+  const g = cv.getContext("2d");
+  g.font = "600 40px system-ui, sans-serif";
+  const w = Math.min(500, g.measureText(text).width + 36);
+  g.fillStyle = "rgba(15,20,25,.85)";
+  g.beginPath(); g.roundRect(256 - w / 2, 14, w, 64, 14); g.fill();
+  g.fillStyle = "#ffffff"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(text, 256, 47);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  s.scale.set(0.16, 0.03, 1);
+  s.renderOrder = 10;
+  return s;
+}
+function updatePorts(V) {
+  const seen = new Set();
+  for (const p of (V && V.ports) || []) {
+    if (!p.found || !p.xyz_mm) continue;
+    seen.add(p.name);
+    let m = portMarks[p.name];
+    if (!m) {
+      const g = new THREE.Group();
+      g.userData.port = p.name;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, 0.012),
+        new THREE.MeshStandardMaterial({ color: 0x22c55e, transparent: true, opacity: 0.85, roughness: 0.5 }));
+      box.userData.port = p.name;
+      g.add(box);
+      const pinGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+      const pin = new THREE.Line(pinGeo, new THREE.LineDashedMaterial({ color: 0x22c55e, dashSize: 0.008, gapSize: 0.006 }));
+      g.add(pin);
+      const lab = labelSprite(p.label);
+      lab.position.z = 0.04;
+      g.add(lab);
+      portGroup.add(g);
+      m = portMarks[p.name] = { g, pin };
+    }
+    const [x, y, z] = p.xyz_mm.map((v) => v / 1000);
+    m.g.position.set(x, y, z);
+    m.pin.scale.set(1, 1, Math.max(0.001, z));        // pin down to the table (z = 0)
+    m.pin.computeLineDistances();
+    m.g.visible = true;
+    m.data = p;
+  }
+  for (const [name, m] of Object.entries(portMarks)) if (!seen.has(name)) m.g.visible = false;
+}
+const raycaster = new THREE.Raycaster();
+renderer.domElement.addEventListener("dblclick", (e) => {
+  const b = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.intersectObjects(portGroup.children, true).find((h) => {
+    let o = h.object;
+    while (o && !o.userData.port) o = o.parent;
+    return o && o.visible;
+  });
+  if (!hit) return;
+  let o = hit.object;
+  while (!o.userData.port) o = o.parent;
+  const m = portMarks[o.userData.port];
+  target.position.set(m.g.position.x, m.g.position.y, m.g.position.z + PORT_APPROACH_M);
+  dirty = true;
+  lastCheck = null;
+  scheduleCheck();
+  renderChecks();
+  C.toast(`Target: ${Math.round(PORT_APPROACH_M * 1000)} mm above ${m.data.label} (orientation unchanged). Check, then Go.`);
+});
+
 let dirty = false;      // the target was moved by the user and not yet reached / reset
 let framed = false;     // camera framed on the tool after the first status
 let lastCheck = null;
@@ -276,6 +353,7 @@ window.addEventListener("c06-status", () => {
   const S = C.status();
   if (!S) return;
   if (S.joints_rad && S.joints_rad.length >= 6) goal = S.joints_rad.slice(0, 6);
+  updatePorts(S.vision);
   const wmm = S.gripper && S.gripper.width_mm;
   if (typeof wmm === "number" && wmm >= 0) gripGoal = Math.min(0.1, wmm / 1000);
   if (!framed && S.tcp_pose) { framed = true; view("iso"); }       // frame the arm once real data is there
@@ -342,7 +420,7 @@ function frame() {
   orbit.update();
   renderer.render(scene, camera);
 }
-window.c06remote = { scene, world, target, camera, orbit, gizmo, get robot() { return robot; }, get gripper() { return gripper; }, poseGripper };   // for debugging in the console
+window.c06remote = { scene, world, target, camera, orbit, gizmo, get robot() { return robot; }, get gripper() { return gripper; }, poseGripper, portMarks };   // for debugging in the console
 resize();
 view("iso");
 frame();

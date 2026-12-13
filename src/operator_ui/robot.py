@@ -23,7 +23,7 @@ from datetime import datetime
 
 from cell_api import CellError
 
-from .config import LOG_DIR, SNAP_DIR, Settings, fingertip_file, poses_file, tries_file
+from .config import LOG_DIR, SNAP_DIR, Settings, fingertip_file, poses_file, tries_file, vision_dir
 from .fingertip import FingertipFT, FoxgloveSource, MockSource
 from .force_guard import MAX_LIMIT_N, MIN_LIMIT_N, ForceGuard
 from .geometry import jog_pose, quat_to_rpy_deg
@@ -143,6 +143,11 @@ class RobotService:
                 self.fingertip.attach(MockSource(cell, self.fingertip.on_sample))
             elif not settings.mock and settings.address:
                 self.fingertip.attach(FoxgloveSource(settings.address, settings.foxglove_port, self.fingertip.on_sample))
+        # port recognition from the overhead camera (display + Remote target only; moves nothing)
+        self.vision = None
+        if "cam2" in settings.cameras:
+            from .vision import PortVision
+            self.vision = PortVision(vision_dir(settings.mock), lambda: self.camera_jpg("cam2"), self.poses.get)
         self._rec: dict = {}
         self._jog: dict = {}
         LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -310,6 +315,7 @@ class RobotService:
                             "age_s": round(time.time() - v["t"], 1) if v["t"] else None}
                         for c, v in self._cams.items()},
             "camera_labels": self.s.camera_labels,
+            "vision": self.vision.status() if self.vision else None,
             "last_error": self.last_error,
             "last_result": self.last_result,
             "actions": list(self.actions)[-12:],
@@ -321,6 +327,41 @@ class RobotService:
         return {"available": bool(self._rec), "recording": bool(r.get("recording")), "episode": r.get("episode"),
                 "task": r.get("task"), "seconds": r.get("seconds"), "last": r.get("last"),
                 "free_gb": r.get("free_gb"), "upload_queue": u.get("queue"), "upload_error": u.get("error")}
+
+    # ------------------------------------------------------------------ port vision (sends nothing to the robot)
+    def _need_vision(self):
+        if not self.vision:
+            raise Refused("No overhead camera (cam2) on this cell.")
+        return self.vision
+
+    def vision_teach(self, who: str, name: str, u, v) -> dict:
+        try:
+            res = self._need_vision().teach_port(name, float(u), float(v))
+        except (TypeError, ValueError) as e:
+            raise Refused(str(e) or "Give the pixel position.")
+        self.log(who, f"vision: teach {name}", f"score {res.get('score', 0):.2f}" if res else "taught")
+        return res
+
+    def vision_delete(self, who: str, name: str) -> bool:
+        ok = self._need_vision().delete_port(name)
+        self.log(who, f"vision: forget {name}", "ok" if ok else "not taught")
+        return ok
+
+    def vision_add_point(self, who: str, u, v) -> dict:
+        if not self._connected or self.is_stale():
+            raise Refused("No fresh robot data: the tool position is needed for this point.")
+        if self.busy or self._state.get("moving"):
+            raise Refused("Wait until the arm stands still, then click the tool tip.")
+        try:
+            res = self._need_vision().add_point(float(u), float(v), self._state.get("tcp_pose"))
+        except (TypeError, ValueError) as e:
+            raise Refused(str(e) or "Give the pixel position.")
+        self.log(who, "vision: calibration point", f"{res['n']} points" + (f", fit {res['rms_mm']} mm" if res["ok"] else ""))
+        return res
+
+    def vision_clear(self, who: str) -> None:
+        self._need_vision().clear_points()
+        self.log(who, "vision: clear calibration", "ok")
 
     def camera_jpg(self, cam: str) -> bytes | None:
         c = self._cams.get(cam)
@@ -797,5 +838,7 @@ class RobotService:
                 pass
         self._running = False
         self.guard.shutdown()
+        if self.vision:
+            self.vision.shutdown()
         self.fingertip.shutdown()
         self._worker.shutdown(wait=False, cancel_futures=True)

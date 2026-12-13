@@ -408,6 +408,17 @@
       <div class="reason" id="rm-reason"></div>
       <div class="muted small-text">Max 100 mm and 30° per Go · straight line · stops on STOP (Space) and the force guard.</div>
     </div>
+    <div class="panel hidden" id="vis-panel">
+      <h3>Ports from the camera <span class="muted">overhead cam2 · display + target only</span></h3>
+      <div id="vis-body"></div>
+    </div>
+    <div class="cams">
+      <div class="cam" data-cam="cam2">
+        <div class="cam-head"><span class="cam-title">Overhead (cam2)</span>
+          <button class="btn small snap" data-cam="cam2">Snapshot</button></div>
+        <div class="cam-body"><img alt="overhead camera"><div class="cam-msg">Waiting for image…</div></div>
+      </div>
+    </div>
     <div id="rm-manual"></div>   <!-- Tool position, Jog and Gripper move here from the Cell tab (one copy, see showTab) -->
     <div class="cams">
       <div class="cam" data-cam="cam1">
@@ -432,6 +443,7 @@
 </div>
 
 <script src="/static/app.js"></script>
+<script src="/static/vision.js"></script>
 <script type="module" src="/static/remote.js"></script>
 </body>
 </html>

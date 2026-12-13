@@ -23,6 +23,11 @@ def fingertip_file(mock: bool) -> Path:
     return REPO / "configs" / ("fingertip_mock.json" if mock else "fingertip.json")
 
 
+def vision_dir(mock: bool) -> Path:
+    # port templates + camera calibration of THIS cell (data/ is gitignored); mock in its own folder
+    return REPO / "data" / ("vision_mock" if mock else "vision")
+
+
 def tries_file(mock: bool) -> Path:
     return REPO / "data" / ("tries_mock.csv" if mock else "tries.csv")
 
