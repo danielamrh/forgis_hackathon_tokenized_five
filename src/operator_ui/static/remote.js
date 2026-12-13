@@ -8,7 +8,11 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import URDFLoader from "/static/vendor/urdf-loader/URDFLoader.js";
 
 const C = window.c06;               // helpers from app.js: status(), api(), toast(), motionBlock(), ...
-const $ = (id) => document.getElementById(id);
+// The Target / Go card was removed from the Cell tab: then the twin is a live view only (no drag handle, no Go).
+// Missing panel elements resolve to detached stand-ins, so the rest of this file runs unchanged.
+const HAS_TARGET = !!document.getElementById("rm-go");
+const stand = {};
+const $ = (id) => document.getElementById(id) || (stand[id] = stand[id] || document.createElement(id === "rm-speed" ? "input" : "div"));
 const host = $("rm-view");
 
 // ---------------------------------------------------------------- scene
@@ -136,8 +140,11 @@ target.add(ghost);
 
 const gizmo = new TransformControls(camera, renderer.domElement);
 gizmo.setSize(0.8);
-gizmo.attach(target);
-scene.add(gizmo.getHelper());
+if (HAS_TARGET) {
+  gizmo.attach(target);
+  scene.add(gizmo.getHelper());
+}
+target.visible = HAS_TARGET;
 gizmo.addEventListener("dragging-changed", (e) => { orbit.enabled = !e.value; if (!e.value) scheduleCheck(); });
 gizmo.addEventListener("objectChange", () => { dirty = true; scheduleCheck(); });
 
@@ -207,6 +214,7 @@ function updatePorts(V) {
 }
 const raycaster = new THREE.Raycaster();
 renderer.domElement.addEventListener("dblclick", (e) => {
+  if (!HAS_TARGET) return;
   const b = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
@@ -292,7 +300,7 @@ function renderChecks() {
 }
 
 async function go() {
-  if ($("rm-go").disabled) return;
+  if (!HAS_TARGET || $("rm-go").disabled) return;
   const r = await C.api("/api/remote/go", { pose: targetPose(), speed: +$("rm-speed").value / 1000 });
   if (r) { sentGo = true; C.toast(`Moving to target: ${fmt(r.result.distance_mm, 0)} mm`); }
 }
@@ -341,7 +349,7 @@ document.querySelectorAll(".rm-view-btn").forEach((b) => (b.onclick = () => view
 // a click anywhere else gives them back to the page (jog keys Q/E).
 window.c06twinActive = false;
 document.addEventListener("pointerdown", (e) => {
-  window.c06twinActive = host.contains(e.target);
+  window.c06twinActive = HAS_TARGET && host.contains(e.target);
   host.classList.toggle("focused", window.c06twinActive);
 }, true);
 document.addEventListener("keydown", (e) => {

@@ -858,7 +858,8 @@ function applyCellViews() {
   grid.querySelector('.cam[data-cam="cam1"]').classList.toggle("hidden", !cellViews.has("wrist"));
   grid.querySelector('.cam[data-cam="cam2"]').classList.toggle("hidden", !cellViews.has("overhead"));
   $("vp-twin").classList.toggle("hidden", !cellViews.has("twin"));
-  grid.style.gridTemplateColumns = `repeat(${cellViews.size}, minmax(0, 1fr))`;
+  const camsOn = (cellViews.has("wrist") ? 1 : 0) + (cellViews.has("overhead") ? 1 : 0);
+  grid.style.gridTemplateColumns = `repeat(${Math.max(1, camsOn)}, minmax(0, 1fr))`;   // cameras side by side, twin below
   grid.classList.toggle("single", cellViews.size === 1);
   grid.classList.toggle("multi", cellViews.size > 1);
   $("vp-twin").classList.toggle("with-pip", !cellViews.has("wrist"));          // live wrist inset only if the wrist tile is off

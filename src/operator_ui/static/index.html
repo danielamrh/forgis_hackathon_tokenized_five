@@ -61,7 +61,7 @@
   <section class="left">
     <div class="panel viewport" id="cell-view">
       <div class="vp-head">
-        <div class="vp-toggles" id="vp-seg" role="group" aria-label="Views"><button data-v="wrist" class="on" aria-pressed="true">Wrist</button><button data-v="overhead" class="on" aria-pressed="true">Overhead</button><button data-v="twin" class="on" aria-pressed="true">3D twin</button></div><span class="vp-hint muted">click to show / hide</span>
+        <div class="seg vp-seg" id="vp-seg" role="group" aria-label="Views"><button data-v="wrist" class="on" aria-pressed="true">Wrist</button><button data-v="overhead" class="on" aria-pressed="true">Overhead</button><button data-v="twin" class="on" aria-pressed="true">3D twin</button></div><span class="vp-hint muted">click to show or hide</span>
       </div>
       <div class="vp-main">
         <div class="vp-stage">
@@ -83,7 +83,7 @@
                 <button class="rm-view-btn on" data-v="iso">3D</button><button class="rm-view-btn" data-v="front">Front</button>
                 <button class="rm-view-btn" data-v="side">Side</button><button class="rm-view-btn" data-v="top">Top</button><button class="rm-view-btn" data-v="tool">Gripper</button>
               </div>
-              <span class="rm-legend"><i class="lg live"></i>robot (live) <i class="lg tgt"></i>target <i class="lg push"></i>push <i class="lg pull"></i>pull</span>
+              <span class="rm-legend"><i class="lg live"></i>robot (live) <i class="lg push"></i>push <i class="lg pull"></i>pull</span>
             </div>
             <div class="rm-bottom"><span id="rm-mode-note"></span><span id="rm-status"></span>
               <span class="muted">drag: rotate view · right-drag: pan · wheel: zoom</span></div>
@@ -157,28 +157,6 @@
   </section>
 
   <section class="side">
-    <div class="panel ctx-twin">
-      <h3>Target <span class="muted">drag it, check it, then Go</span></h3>
-      <div class="seg">
-        <span class="seg-label">Handle</span>
-        <button id="rm-move" class="on" title="W">Move (W)</button><button id="rm-rotate" title="E">Rotate (E)</button>
-      </div>
-      <div class="rm-kv"><span>Joints</span><b id="rm-joints" class="rm-joints">–</b></div>
-      <div class="rm-kv"><span>Target</span><b id="rm-target">follows the tool</b></div>
-      <ul class="rm-checks" id="rm-checks"></ul>
-      <label class="speed">Speed <input type="range" id="rm-speed" min="2" max="50" step="1" value="15">
-        <b id="rm-speed-val">15</b> <i>mm/s</i></label>
-      <div class="row">
-        <button class="btn" id="rm-reset" title="R">Reset (R)</button>
-        <button class="btn big primary" id="rm-go" title="Enter">Go ▶ (Enter)</button>
-      </div>
-      <div class="reason" id="rm-reason"></div>
-      <div class="muted small-text">Max 100 mm and 30° per Go · straight line · stops on STOP (Space) and the force guard.</div>
-    </div>
-    <div class="panel hidden ctx-vision" id="vis-panel">
-      <h3>Ports from the camera <span class="muted">overhead cam2 · display + target only</span></h3>
-      <div id="vis-body"></div>
-    </div>
     <div class="panel" id="pos-panel">
       <h3>Tool position <span class="muted">base frame</span></h3>
       <div class="readout">

@@ -540,22 +540,15 @@ body:not(.view-twin):not(.view-overhead) .ctx-vision { display: none !important;
 .pl-lims { color: #d0312d; white-space: nowrap; }
 .log-panel .acc-body ul.actions { margin: 0; padding: 10px 16px 14px; max-height: 260px; overflow-y: auto; }
 
-/* --- view toggles: Wrist / Overhead / 3D twin on or off, side by side --- */
-.vp-toggles { display: inline-flex; gap: 6px; }
-.vp-toggles button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 8px; font-size: 13.5px;
-  border: 1px solid var(--line); background: #fff; color: var(--muted); cursor: pointer; }
-.vp-toggles button::before { content: ""; width: 9px; height: 9px; border-radius: 3px; border: 1.5px solid #b8bec6; }
-.vp-toggles button.on { color: var(--ink); border-color: #1d232b; font-weight: 600; }
-.vp-toggles button.on::before { background: #2563eb; border-color: #2563eb; }
+/* --- view toggles (segmented look, each button on or off): cameras side by side, 3D twin full width below --- */
+.vp-seg button.on { background: #1d232b; color: #fff; border-color: #1d232b; }
 .vp-hint { font-size: 12px; }
 .vp-cams { align-items: stretch; }
 .vp-cams > .vp-twin { position: relative; min-width: 0; }
 .vp-cams.single .cam-body { aspect-ratio: auto; height: 62vh; min-height: 380px; max-height: none; }
 .vp-cams.multi > .vp-twin { display: flex; flex-direction: column; }
 .vp-cams.multi > .vp-twin.hidden { display: none; }
-.vp-cams.multi .rm-view { height: auto; flex: 1; min-height: 240px; border-radius: var(--radius); }
-.vp-cams.multi .rm-legend, .vp-cams.multi .rm-bottom .muted { display: none; }
-.vp-cams.multi .rm-views button { padding: 3px 7px; font-size: 11.5px; }
 .vp-twin:not(.with-pip) .vp-pip { display: none; }
 .rm-view.focused { box-shadow: 0 0 0 2px #2563eb inset; }
-.vp-cams.multi .rm-bottom { display: none; }   /* small tile: the model needs the room */
+.vp-cams > .vp-twin { grid-column: 1 / -1; }
+.vp-cams.multi .rm-view { height: 380px; border-radius: var(--radius); }
