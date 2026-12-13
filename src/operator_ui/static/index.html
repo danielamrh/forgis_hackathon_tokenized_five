@@ -14,19 +14,18 @@
 <body>
 
 <header id="topbar" class="cbar">
-  <div class="cb-brand"><b>C-06</b><span>Cable insertion</span></div>
-  <div class="cb-team" aria-label="Team">Tokenized <b>Five</b></div>
-  <div class="cb-state">
-    <span id="light" class="light grey" aria-hidden="true"></span>
-    <div class="cb-st">
-      <b id="status-text">Connecting…</b>
-      <span id="status-next">Waiting for the backend.</span>
-    </div>
-    <div class="cb-actions">
-      <button id="banner-recover" class="cb-btn danger hidden">Recover…</button>
-      <button id="banner-enable" class="cb-btn hidden">Enable motors</button>
-      <button id="banner-freedrive-off" class="cb-btn hidden">Freedrive off</button>
-    </div>
+  <div class="cb-brand" aria-label="Tokenized Five · cell C-06">
+    <svg class="cb-mark" viewBox="0 0 28 28" aria-hidden="true">
+      <defs><linearGradient id="cbg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
+      <rect x="1" y="1" width="26" height="26" rx="7" fill="url(#cbg)"/>
+      <rect x="6" y="15" width="2.6" height="6" rx="1.3" fill="#fff" opacity=".55"/>
+      <rect x="9.6" y="12.5" width="2.6" height="8.5" rx="1.3" fill="#fff" opacity=".7"/>
+      <rect x="13.2" y="10" width="2.6" height="11" rx="1.3" fill="#fff" opacity=".85"/>
+      <rect x="16.8" y="8.5" width="2.6" height="12.5" rx="1.3" fill="#fff"/>
+      <rect x="20.4" y="7" width="2.6" height="14" rx="1.3" fill="#fff"/>
+    </svg>
+    <div class="cb-name"><span>Tokenized</span><b>Five</b></div>
+    <span class="cb-cell" title="Robot cell">C-06</span>
   </div>
   <div class="cb-tele" aria-label="Live telemetry">
     <div class="k" title="Age of the robot data (lower is fresher)"><span>Link</span><b id="tele-age">–</b></div>
@@ -39,6 +38,18 @@
       <span id="chip-env" class="cb-chip">–</span>
       <span id="chip-try" class="cb-chip try hidden"></span>
     </span>
+  </div>
+  <div class="cb-state">
+    <span id="light" class="light grey" aria-hidden="true"></span>
+    <div class="cb-st">
+      <b id="status-text">Connecting…</b>
+      <span id="status-next">Waiting for the backend.</span>
+    </div>
+    <div class="cb-actions">
+      <button id="banner-recover" class="cb-btn danger hidden">Recover…</button>
+      <button id="banner-enable" class="cb-btn hidden">Enable motors</button>
+      <button id="banner-freedrive-off" class="cb-btn hidden">Freedrive off</button>
+    </div>
   </div>
   <div class="cb-control">
     <button id="btn-take" class="cb-btn">Take control</button>

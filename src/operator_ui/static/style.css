@@ -344,12 +344,7 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 
 /* team name centred in the control bar; STOP sits inset with a margin instead of touching the corner */
 #topbar.cbar { position: relative; }
-.cb-team { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
-  font-size: 14px; letter-spacing: 4px; text-transform: uppercase; color: #9aa7b4; white-space: nowrap; }
-.cb-team b { color: #f2f5f8; font-weight: 700; }
 #topbar.cbar .stop { margin: 8px 10px 8px 4px; min-height: 48px; border-radius: 8px; width: 100px; }
-/* never hidden: on narrow bars (or zoomed-in browsers) the name docks next to C-06 instead of floating in the middle */
-@media (max-width: 1280px) { .cb-team { position: static; transform: none; display: flex; align-items: center; gap: .55em; flex: none; padding: 0 12px; border-right: 1px solid #232b34; font-size: 11px; letter-spacing: 1.5px; } }
 
 /* --- UX review fixes --- */
 .reason.lock { color: var(--muted); }
@@ -372,10 +367,7 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 #jog-panel.rm-collapsible.open > h3::before { content: "▾ "; }
 #jog-panel.rm-collapsible > h3::after { content: " · fine adjust"; font-weight: 400; color: var(--muted); font-size: 12px; }
 #jog-panel.rm-collapsible:not(.open) > :not(h3) { display: none; }
-/* the action the state asks for sits right next to the state text (not pushed into the middle of the bar,
-   where it collided with the team name); on narrower bars the name gives way to the action */
 .cb-actions { margin-left: 14px; }
-@media (max-width: 1600px) { #topbar:has(.cb-actions > button:not(.hidden)) .cb-team { position: static; transform: none; display: flex; align-items: center; gap: .55em; flex: none; padding: 0 12px; border-right: 1px solid #232b34; font-size: 11px; letter-spacing: 1.5px; } }
 #banner-enable { order: -1; }   /* the main action first, Recover… (secondary) after it */
 
 /* the state is the most important text in the bar: it never gets cut to "Motors …" */
@@ -443,3 +435,20 @@ h3.sub { margin: 12px 0 6px; font-size: 14px; }
 /* a limit pinned at the edge: its badge stays inside the card */
 .pp-lim.pull.beyond b { left: 3px; transform: none; }
 .pp-lim.push.beyond b { left: auto; right: 3px; transform: none; }
+
+/* --- top bar v3: brand top left, telemetry centred, state + its action on the right next to control and STOP --- */
+.cb-brand { flex-direction: row; align-items: center; gap: 11px; padding: 0 22px 0 18px; min-width: 0; border-right: 1px solid #1f2731; }
+.cb-mark { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 2px 6px rgba(99, 102, 241, .35)); }
+.cb-name { display: flex; flex-direction: column; line-height: 1.02; }
+.cb-name span { font-size: 10px; font-weight: 600; letter-spacing: 3.2px; text-transform: uppercase; color: #8794a1; }
+.cb-name b { font-size: 18px; font-weight: 800; letter-spacing: 5px; text-transform: uppercase; color: #f4f6f8; }
+.cb-cell { font: 600 11px ui-monospace, "Cascadia Mono", Consolas, monospace; color: #a9b7c4; border: 1px solid #2c3743;
+  border-radius: 5px; padding: 2px 7px; margin-left: 4px; letter-spacing: .5px; }
+.cb-tele { flex: 1; justify-content: center; border-left: none; }
+.cb-mode { border-left: 1px solid #1f2731; }
+.cb-state { flex: none; border-left: 1px solid #1f2731; padding: 8px 18px; gap: 11px; max-width: 46vw; }
+.cb-st b { font-size: 18px; }
+.cb-actions { margin-left: 8px; }
+.cb-control { border-left: 1px solid #1f2731; padding: 0 12px; }
+@media (max-width: 1280px) { .cb-cell { display: none; } }
+@media (max-width: 1000px) { .cb-name span { font-size: 8.5px; letter-spacing: 2.2px; } .cb-name b { font-size: 15px; letter-spacing: 3.5px; } .cb-brand { padding: 0 14px; } .cb-state { margin-left: auto; } }
