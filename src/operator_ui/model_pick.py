@@ -19,6 +19,7 @@ import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from .camera_stream import CameraStream
 from .config import REPO
 
 EVERY_S = 0.4          # a new look this often
@@ -57,6 +58,8 @@ class Gr00tModel:
             raise ModelUnavailable(f"a Python package is missing: {e}")
         except Exception as e:  # noqa: BLE001
             raise ModelUnavailable(str(e))
+        self.stream = CameraStream(robot.s.address, self.cameras, robot.s.foxglove_port)
+        self.stream.ready()        # without it every image is asked from the cell: too slow, and said so
         self.pool = ThreadPoolExecutor(len(self.cameras) + 1)
         robot.model_looks = True   # the UI stops fetching images itself: the Wi-Fi is for the model now
 
@@ -66,7 +69,7 @@ class Gr00tModel:
     def _image(self, name):
         import cv2
         import numpy as np
-        jpg = self.robot.cell.image(name)
+        jpg = self.stream.jpeg(name) or self.robot.cell.image(name)
         if name in self.robot._cams:  # the UI shows what the model sees
             self.robot._cams[name].update(jpg=jpg, t=time.time(), error="")
         return self.rp.as_recorded(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR), *SIZE)
@@ -84,6 +87,7 @@ class Gr00tModel:
         self.robot.model_looks = False
         self.pool.shutdown(wait=False)
         self.client.close()
+        self.stream.close()
 
 
 STEP_S = 1 / 15        # between two targets: the recordings' frame interval

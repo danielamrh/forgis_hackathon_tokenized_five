@@ -7,3 +7,4 @@ pyarrow
 pyzmq
 msgpack
 msgpack-numpy
+websockets

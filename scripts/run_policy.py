@@ -22,15 +22,20 @@ import argparse
 import json
 import math
 import os
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import cv2
 import msgpack
 import msgpack_numpy
 import numpy as np
 import zmq
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.operator_ui.camera_stream import CameraStream  # noqa: E402
 
 STEP_S = 1 / 15  # between two targets: the recordings' frame interval
 HORIZON = 16
@@ -165,13 +170,20 @@ def as_recorded(image, width, height):
 class Eyes:
     """Asks the cell for everything the model sees, all at once."""
 
-    def __init__(self, cell, cameras, size):
-        self.cell, self.cameras, self.size = cell, cameras, size
+    def __init__(self, cell, cameras, size, stream=None):
+        self.cell, self.cameras, self.size, self.stream = cell, cameras, size, stream
         self.pool = ThreadPoolExecutor(len(cameras) + 1)
+
+    def image(self, name):
+        """The camera's image now: from the live stream, else asked from the cell (seconds per image)."""
+        jpeg = self.stream.jpeg(name) if self.stream else None
+        if jpeg is None:
+            return self.cell.image_array(name)
+        return cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
 
     def look(self):
         at = time.monotonic()
-        images = {name: self.pool.submit(self.cell.image_array, name) for name in self.cameras}
+        images = {name: self.pool.submit(self.image, name) for name in self.cameras}
         gripper = self.pool.submit(self.cell.gripper_state)
         state = self.cell.state()
         return {
@@ -366,7 +378,10 @@ def main():
     host, _, port = args.policy.rpartition(":")
     model = Gr00t(host, port)
     try:
-        eyes = Eyes(cell, model.cameras(), args.image_size)
+        stream = CameraStream(args.host, model.cameras())
+        if not stream.ready():
+            print(f"{stream.error or 'a camera is missing in the stream'}: asking the cell for each image, slow")
+        eyes = Eyes(cell, model.cameras(), args.image_size, stream)
         model(eyes.look(), args.task, timeout_ms=60000)  # the first answer is the slowest
         for _ in range(3):
             seen = eyes.look()

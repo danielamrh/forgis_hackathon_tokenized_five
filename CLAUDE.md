@@ -45,6 +45,8 @@ Approach per step and evidence: `docs/C02_Cable_Insertion_Approach_Overview.pdf`
     after a protective stop). STOP cancels a run and is never retried.
   - `tap_search.py` – insert with a taught `entry_X` (plug tip ~2 mm inside the opening): taps at standstill on a
     spiral until the opening is found, then pushes, wiggles when stuck. Mock-tested; limits "insert tap/push/move".
+  - `camera_stream.py` – the model's images, from the Foxglove bridge (15-20 images/s, already 640x480, same view as the
+    recordings). `cell.image()` takes 3-10 s per image on C-06: never use it in a control loop.
   - `grip.py` – grip correction. `start_X` = the arm's pose with the gripper CLOSED on the plug in its holder. Teach
     `approach_start_X`, `approach_port_X`, `entry_X`, `port_X` with that same grip, WITHOUT opening in between. Every
     run compares its own grip with `start_X` and shifts those poses. Only valid while board and holders do not move.
