@@ -1,85 +1,107 @@
-# Forgis Hackathon: Cable Insertion
+# Cable Insertion with a UFactory 850
 
-Forgis x NVIDIA Physical AI Hackathon, Schlieren, 12–13 Dec 2026. Challenge **C02 Cable Insertion**.
+Team **Tokenized Five** at the Forgis x NVIDIA Physical AI Hackathon, Schlieren, 12–13 Dec 2026. Challenge C02, Cable Insertion.
 
-**Cell C-06:** UFactory 850 + OnRobot RG2-FT (beta), wrist camera (cam1) + fixed overhead camera (cam2).
+The robot pulls two fibre-optic plugs out of their holders, carries each one to its port and searches for the opening by touch. A GR00T N1.7 policy, trained on our own recordings, can do the gripping.
 
-**Task:** pull both cable ends (LC duplex end, SC duplex end) out of the start holders and insert them into **Port A** (network card / SFP cage) and **Port B** (SC duplex adapter on rail). Pass = fully seated and stays in when tugged.
+![Operator UI with the simulated robot](docs/ui/operator_ui.png)
 
-## Approach overview
+*Our operator UI during a mission, here with the simulated robot.*
 
-📄 **Full comparison (PDF):** [docs/C02_Cable_Insertion_Approach_Overview.pdf](docs/C02_Cable_Insertion_Approach_Overview.pdf)
+**Hardware:** UFactory 850 arm, OnRobot RG2-FT gripper with force sensors in the fingertips, one wrist camera and one fixed overhead camera.
 
-The PDF compares 3–5 approaches per robot step (pros, cons, known challenges, evidence from studies). Approaches are ranked by expected judges' score within 32 h (Demonstration, Run quality, Pipeline, UI, Creativity). Values marked *[est.]* in the PDF are team estimates, not measurements.
+**Task:** cable end A is an SFP module that goes into a network card. End B is an SC duplex plug that goes into an adapter on a rail. A plug counts as inserted when it is fully seated and stays in when tugged.
 
-### Recommended approach per step
+## Results on the real robot
 
-| Step | What happens | Recommended approach |
+| Step | Cable A (SFP) | Cable B (SC) |
 |---|---|---|
-| 0 | Calibrate cameras to the robot | ChArUco hand-eye calibration (`cell.calibrate` / OpenCV `calibrateHandEye`), recalibrate after any camera move |
-| 1 | Locate board, holders and ports | ArUco markers + rail constraint (board = x, y, yaw; each holder = 1 position along its rail) |
-| 2 | Grasp the cable end | Taught grasp relative to holder + custom printed fingertips (form-fit, push shoulder) + wrist-cam orientation check |
-| 3 | Extract from start socket | Latch-aware scripted pull along the tilted holder axis, force-capped |
-| 4 | Transfer between ports | End A first, then End B, on planned arc paths (`move_c`) |
-| 5 | Align above the port | Pose from Step 1 → wrist-cam visual servoing, optionally a learned BC residual from SpaceMouse demos |
-| 6 | Insert (critical step) | Force-guarded descent + spiral search + force cap + seat signature |
-| 7 | Verify seated | Force signature (rise → drop at click → hard stop) + tug on boot/cable, plus camera check |
-| 8 | Recovery | Explicit state machine: timeout → `stop()` → `recover()` → back off → re-locate → retry, retries shown on UI |
+| Grip with the trained policy | worked, about 8 mm from the recorded point | worked after a few attempts |
+| Grip at a taught pose and pull out | worked | worked, but the plug slipped a few mm in the gripper |
+| Carry to the port | worked | worked |
+| Find the opening by touch | not confirmed | worked once, plug 16 of 19 mm deep |
+| Fully inserted and latched | not confirmed | not confirmed |
 
-### NVIDIA pipeline
+**What is missing:** the tug test never felt a latch, and the full run (A, then B) never finished in one go. The current version on `main` joins two branches. It passes all tests with the simulated robot, but has not run on the real one.
 
-SpaceMouse demos via `record_start` (MCAP) → Cosmos Transfer augmentation on Brev → small BC residual → deployed inside the scripted safety envelope (or shadow mode). Isaac Sim uf850 twin for path checks.
+## How it works
 
-### Biggest risk
+| Step | What we built |
+|---|---|
+| Grip | Drive to a taught pose, or let the policy approach and decide where to close. The width of the closed gripper shows whether it holds the right part of the plug |
+| Pull out | Straight line along the holder, in the direction measured in our recordings |
+| Carry | Straight up, across, turn on the spot, straight down. The plug stays above everything on the board |
+| Insert | Tap the port at points 0.6 mm apart, up to 2 mm around the taught position. Little force means the opening is found: push in, and wiggle if it gets stuck |
+| Check | Pull back gently. A latched plug holds against it |
+| Recover | Back off and retry, or stop and ask a person |
 
-SFP insertion force (up to 40 N) is at the RG2-FT grip limit (3–40 N). If End A includes the SFP module, a fingertip design that pushes on a shoulder is priority #1.
+Two things protect the arm in every step: the fingertip sensors stop it at a limit set per step, and a coarse force estimate from the motors works as a backup. The policy only grips. Everything after that is normal code, because a straight pull and a search pattern are easier to check and repeat.
 
-### Open questions for Forgis
+### Training the policy
 
-1. Port A = SFP module into cage, or LC plug into an already seated module?
-2. Which part is tugged during the pass check?
-3. Is the wrench from the RG2-FT beta fingertips, and at what rate?
-4. Are printed fingertips and fiducial stickers allowed?
-5. What is randomized: holders on rails, the whole board, or both?
-6. Is there a C02 baseline policy + dataset?
+1. **Record:** 84 demonstrations driven with a gamepad, 57 of the SFP plug and 27 of the SC plug, about 12 minutes in total.
+2. **Convert:** `scripts/convert_episodes.py` turns the recordings into a LeRobot dataset with both cameras, the joint angles and the gripper.
+3. **Train:** GR00T N1.7 (3B) for 4000 steps on one NVIDIA GPU rented through Brev.
+4. **Run:** the model stays on the GPU machine. The laptop sends it camera images through an SSH tunnel and gets joint targets back, about 0.25 s per answer.
 
-## Operator UI
+```bash
+python scripts/convert_episodes.py data/episodes data/pickup   # laptop: recordings to dataset
+bash scripts/brev_setup.sh                                     # GPU machine: install GR00T
+STEPS=4000 bash scripts/train.sh data/pickup                   # GPU machine: train
+bash scripts/serve.sh ~/checkpoints/pickup/checkpoint-4000     # GPU machine: serve the model
+ssh -N -L 5555:127.0.0.1:5557 <the GPU machine>                # laptop: open the tunnel
+```
 
-Local web UI to start, stop and monitor the cell. Tabs: **Cell** (status, a viewport with Cameras / Wrist / Overhead / 3D twin, jog, gripper, force plot and history), **Teach** (freedrive, save poses, go to pose), **Skills** (run steps or a full run, live state machine with recoveries), **Record** (teleop + demo recording), **Log** (tries, counters).
+The recordings and the trained model are not in this repository.
+
+## What we learned
+
+- **The motor force estimate misled us.** It jumped by 30 to 120 N in free air, depending on the arm's pose. The fingertip sensors had only about 0.3 N of noise, so they now decide when to stop.
+- **A few millimetres in the grip decide the insertion.** If the plug sits differently in the gripper than when the port was taught, the port position is wrong. The code measures part of this and corrects for it, but it can't see a plug that slips.
+- **Reaching the end position does not mean inserted.** Once the plug went down beside the port, and the arm reported success. That is why there is a tug test and a check whether the plug touched anything on the way.
+- **Camera delay can stop a policy completely.** Single image requests took over 7 s. Reading the live stream and sending JPEGs brought this down to 0.02 s for the images.
+
+## Try it without a robot
 
 ```bash
 pip install -r requirements.txt
-python -m src.operator_ui --mock     # without the robot (fake cell)
-python -m src.operator_ui --monitor  # real robot, read-only: watch state, cameras, force; no commands except STOP
-python -m src.operator_ui            # real robot, full control: needs CELL_ADDRESS + CELL_TOKEN in env or .env
+python -m src.operator_ui --mock                  # UI with a simulated robot: http://localhost:8000
+python scripts/mission.py --end AB --all --mock   # the whole task in the terminal
+python -m pytest tests -q                         # all tests, about 11 minutes
 ```
 
-Open http://localhost:8000. **STOP = big red button or Space.** The first browser tab that clicks *Take control* is the driver; every other tab or laptop is view-only (STOP still works for everyone). `--lan` lets teammates open it from their laptops.
+In the UI: *Take control*, *Enable*, then *Seed demo poses + ports* and start the mission in the *Skills* tab. Press *Cable stuck* during a run to see the force limit stop the arm.
 
-**Force limit:** while the UI moves the arm, it stops the arm when the contact force (estimate from motor currents, relative to a zero in free air) goes over the limit of the current step, for example when the cable is stuck. Green = OK, yellow = above 70 %, red = over the limit. Insert jams back off and retry; in other steps the arm backs off and a person must check. Limits are in `configs/limits.json` (`force_stop_n`) or on the Cell tab: **start values, tune them on the robot**. Teleop, `--monitor` and other programs are displayed but not stopped. To show it without the robot: `--mock`, *Seed demo poses + ports*, start a run, press *Cable stuck*.
+## Running the real robot
 
-**The whole task:** *Skills → Mission* in the UI, or without the browser (close the UI first, only one program may move the arm):
+Someone must stand at the emergency stop, always. Set `CELL_ADDRESS` and `CELL_TOKEN` as environment variables or in a `.env` file, and never commit them.
 
 ```bash
-python scripts/mission.py --end AB --all --mock   # simulated arm
-python scripts/mission.py --end AB --all          # real robot: cable A to port A, then cable B to port B
-python scripts/mission.py --end A --model         # the trained policy grips instead of the taught pose (needs scripts/serve.sh running)
-python scripts/line_up_port.py --end A --write    # after teaching port_A again: puts the poses above it straight (default: end B)
+python -m src.operator_ui --monitor               # only watch, the only command is STOP
+python -m src.operator_ui                         # full control
+python scripts/mission.py --end A                 # cable A, asks before every step
+python scripts/mission.py --end AB --all          # both cables, asks once
+python scripts/mission.py --end A --model         # the trained policy grips
+python scripts/line_up_port.py --end A --write    # after teaching port_A: puts the poses above it in line
 ```
 
-Status 13 Dec on the real arm: gripping, pulling and carrying worked for both ends. The insertion is not confirmed yet (the tug test felt no latch), and the full A + B run has not finished in one go. The poses in `configs/poses.yaml` are for cell C-06 as the board stood then: teach them again after anything moved.
+- **Only one program may drive the arm.** Close the UI before starting a script.
+- **STOP** is the red button or Space. In a script it is Space, and the terminal window must be active.
+- **Teach the poses again after anything on the board moved.** `configs/poses.yaml` holds the poses of our cell on 13 Dec. How to teach them is in [the checklist](docs/REAL_ROBOT_CHECKLIST.md).
+- **Built-in limits:** 50 mm/s, jog steps of at most 10 mm or 5°, an optional lowest height, and one motion at a time. The cell itself does not stop the arm from hitting the table.
+- **Force limits** are in `configs/limits.json`. The push and pull limits in the UI apply to manual moves. The automatic steps have their own.
+- **One driver:** the first browser tab that clicks *Take control* drives, all others only watch. STOP works for everyone.
 
-The push / pull limits set in the UI stop manual moves. The skill steps have their own fingertip limits (`fingertip ...`, defaults in `src/operator_ui/config.py`).
-
-Safety built in: speed capped at 50 mm/s, jog steps ≤ 10 mm / 5°, an optional Z floor (the cell has no workspace box), one motion at a time, "person at e-stop?" before the first motion, every action logged to `data/logs/`. UX plan: [docs/ui/UX_PLAN.md](docs/ui/UX_PLAN.md). Tests: `python -m pytest tests -q`.
-
-## Repository structure
+## Repository
 
 ```
-configs/   configuration files
-data/      recordings and datasets
-docs/      documentation (approach overview PDF)
-scripts/   helper scripts
-src/       source code
-tests/     tests
+src/operator_ui/   UI, skills, force guard, insertion search, simulated robot
+scripts/           mission, policy runner, training, teaching helpers
+configs/           taught poses, force limits, model configuration
+tests/             tests, all with the simulated robot
+docs/              planning and checklists
 ```
+
+- [Comparison of approaches (PDF)](docs/C02_Cable_Insertion_Approach_Overview.pdf): our planning on the first day, not what we built in the end
+- [UI concept](docs/ui/UX_PLAN.md)
+- [Third-party licences](THIRD_PARTY_NOTICES.md)
