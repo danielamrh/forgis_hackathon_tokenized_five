@@ -79,8 +79,7 @@ def test_tug_test_feels_the_latch_even_with_a_reversed_sign(env):
 def test_a_plug_that_does_not_latch_is_reported(env):
     c, cell, app = env
     seeded(c, cell)
-    del cell.holes[1]["latch_z"]
-    cell.holes[1].update(x=0.4, y=0.0)
+    del cell.holes[1]["latch_z"]                                              # found next to the taught place: felt the face
     assert insert_b(c)["skill"]["result"] == "success"
     assert "NO latch felt" in log(app)
     run_and_wait(c, 30, kind="step", end="B", step="verify")
@@ -130,3 +129,28 @@ def test_starts_above_the_port_when_the_approach_pose_is_already_inside(env):
     s = insert_b(c)
     assert s["skill"]["result"] == "success", texts(s)
     assert went[0] == 0.160 and went[1] > 0.131
+
+
+def test_a_plug_beside_the_port_is_not_taken_for_inserted(env):
+    """13 Dec, port B: all the way down in free air, and the mission went on."""
+    c, cell, app = env
+    seeded(c, cell)
+    cell.holes = []
+    s = insert_b(c)
+    assert s["skill"]["result"] == "failed" and "BESIDE the port" in s["last_error"]["text"]
+
+
+def test_a_plug_that_slipped_a_little_ends_a_few_mm_early(env):
+    """13 Dec, port B: in at 16 of 19 mm, three wiggles, and then it was pulled out again."""
+    c, cell, app = env
+    seeded(c, cell)
+    cell.holes[1].update(x=0.4, y=0.0, detent_z=0.1235)
+    real = cell._contact_limit
+
+    def never_freed(pose):
+        cell.holes[1].pop("freed", None)
+        return real(pose)
+    cell._contact_limit = never_freed
+    s = insert_b(c)
+    assert s["skill"]["result"] == "success", texts(s)
+    assert "wiggle 3/3" in log(app) and "taken as the end" in log(app)

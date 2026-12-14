@@ -2,12 +2,12 @@
   "server": "127.0.0.1:5555",
   "A": {
     "task": "pull the SFP end out of its holder",
-    "pull_mm": [7, 23, 18],
+    "pull_mm": [9, 31, 24],
     "start_joints": [-0.9599, -0.7732, -1.3403, 2.9354, 0.4886, 4.2355],
     "max_delta_deg": 12.0,
     "floor_m": 0.020,
     "seconds": 30.0,
-    "plug_width_mm": [11.0, 17.0],
+    "plug_width_mm": [12.5, 17.0],
     "max_offset_mm": 8.0,
     "max_offset_deg": 10.0
   },

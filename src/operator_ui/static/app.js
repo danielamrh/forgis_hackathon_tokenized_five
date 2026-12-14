@@ -243,7 +243,7 @@ const FORCE_WORD = { green: "OK", yellow: "Careful", red: "Over the limit", none
 const FORCE_STEP = { default: "jog / gripper", transfer: "transfer / go to pose",
                      "insert tap": "insert: tap (standing still)", "insert push": "insert: push (standing still)", "insert move": "insert: while moving",
                      "fingertip tap": "insert: tap, fingertips", "fingertip push": "insert: push, fingertips", "fingertip move": "insert: while moving, fingertips",
-                     "carry": "way across", "fingertip carry": "way across, fingertips",
+                     "carry": "all moves, motor estimate", "fingertip carry": "all moves, fingertips", "fingertip extract": "pull out, fingertips",
                      "model A": "trained model drives, end A", "model B": "trained model drives, end B" };
 function renderForce() {
   const g = S.force_guard;

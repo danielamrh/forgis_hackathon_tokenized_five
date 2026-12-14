@@ -88,6 +88,8 @@ class SkillContext:
         self.runner = runner
         self.p: SkillParams = runner.params
         self.attempt = 1   # how many times this step started (any reason)
+        self.step = self.end = ""
+        self.told = False
         self.spiral = 1    # insert search position: advances ONLY after a jam, not after a protective stop
 
     # ----- guards
@@ -140,20 +142,22 @@ class SkillContext:
         return res
 
     @contextmanager
-    def by_touch(self):
-        """For long or turning moves: the sensors in the fingertips stop the arm. The motor estimate shifts by up to 100 N
+    def by_touch(self, what: str = "carry"):
+        """For every move except the insertion (tap_search.py has its own) and the model's: the sensors in the fingertips stop the arm. The motor estimate shifts by up to 100 N
         with the arm's pose, so it only counts above the limit "carry". No fingertip data: the step's own limit."""
         guard, tips = self.robot.guard, self.robot.fingertip
         rest, step = tips.shear(), guard.step
         if rest is None:
-            self.event("no fingertip data: only the motor estimate watches this move", "recovery")
+            if not self.told:
+                self.event("no fingertip data: only the motor estimate watches, with the step's own limit", "recovery")
+            self.told = True
             yield
             return
 
         def touch():
             now = tips.shear()
             return 999.0 if now is None else pads([a - b for a, b in zip(now, rest)])
-        guard.touch, guard.touch_limit = touch, guard.limit("fingertip carry")
+        guard.touch, guard.touch_limit = touch, guard.limit(f"fingertip {what}")
         guard.begin("carry", new_path=False)
         try:
             yield
@@ -171,10 +175,17 @@ class SkillContext:
             self.event(f"force zero moved by {c:.0f} N: check that nothing touches or pulls the plug")
         self.robot.guard.tare()
 
+    def _moving(self, fn):
+        """A move of the arm. The estimate jumps when the arm starts (32-82 N in free air on C-06): the fingertips decide."""
+        if self.step in ("", "insert") or self.robot.guard.touch:
+            return self._guarded(fn)
+        with self.by_touch("extract" if self.step == "extract" else "carry"):
+            return self._guarded(fn)
+
     def move_l(self, pose, speed=None):
         self.check()
         self._z_ok(pose)
-        self._guarded(lambda: self.cell.move_l(list(pose), speed=self._clamp(speed)))
+        self._moving(lambda: self.cell.move_l(list(pose), speed=self._clamp(speed)))
         self.check()
 
     def go(self, name: str):
@@ -182,7 +193,7 @@ class SkillContext:
         self.check()
         p = self.pose(name)
         self._z_ok(p["tcp_pose"])
-        self._guarded(lambda: self.cell.move_j(p["joints"], speed=min(self.robot.lim.max_joint_speed, 0.1)))
+        self._moving(lambda: self.cell.move_j(p["joints"], speed=min(self.robot.lim.max_joint_speed, 0.1)))
         self.check()
 
     def rel_z(self, dz_m: float, speed=None):
@@ -192,13 +203,24 @@ class SkillContext:
 
     def go_joints(self, joints):
         self.check()
-        self._guarded(lambda: self.cell.move_j(list(joints), speed=min(self.robot.lim.max_joint_speed, 0.1)))
+        self._moving(lambda: self.cell.move_j(list(joints), speed=min(self.robot.lim.max_joint_speed, 0.1)))
         self.check()
 
     def gripper_open(self):
         self.check()
         self.robot.grips.clear()
-        self._guarded(self.cell.gripper_open)
+        self._gripping(self.cell.gripper_open)
+
+    def _gripping(self, fn):
+        """The gripper moves, the arm stands: the fingertips feel the grip itself, so only the estimate's high limit."""
+        guard = self.robot.guard
+        step = guard.step
+        if self.robot.fingertip.shear() is not None:
+            guard.begin("carry", new_path=False)
+        try:
+            return self._guarded(fn)
+        finally:
+            guard.step = step
 
     def gripper_grip(self) -> dict:
         self.check()
@@ -206,9 +228,10 @@ class SkillContext:
 
     def close_gripper(self, width_m: float) -> dict:
         """Closes; asked again when the cell reports a failure but the fingers are still open (seen on C-06)."""
+        force = float(self.robot.pickup_config.get(self.end, {}).get("grip_n", self.p.grip_force_n))
         for left in (2, 1, 0):
             try:
-                return self._guarded(lambda: self.cell.gripper_move(width_m, self.p.grip_force_n))
+                return self._gripping(lambda: self.cell.gripper_move(width_m, force))
             except CellError as e:
                 self.check()
                 if not left or (self.cell.gripper_state().get("width") or 0.0) < 0.05:
@@ -326,7 +349,8 @@ def model_grasp(ctx: SkillContext, end: str, cfg: dict, server: str):
         model.plan(timeout_ms=60000)  # the first answer is the slowest: not while the servo runs
         ctx.robot.guard.begin(f"model {end}")
         drive_floor = dict(cfg, floor_m=max(cfg["floor_m"], ctx.robot.lim.z_min or 0.0))
-        model_pick.drive_to_plug(ctx, model, drive_floor, StepFailed)
+        with ctx.by_touch():   # the estimate peaked at 65-105 N in good recordings: the fingertips decide here too
+            model_pick.drive_to_plug(ctx, model, drive_floor, StepFailed)
     finally:
         model.close()
     if cfg.get("straight_down") and not ctx.robot.s.mock:  # there the model drifts sideways: back over the taught grip
@@ -371,7 +395,17 @@ def step_extract(ctx: SkillContext, end: str):
     ctx.robot.tare_fingertip_quiet()   # gripped, not pulled yet: the measured pull starts from here
     # Straight line back to the approach pose. The start holders are TILTED: teach approach_start_X on the
     # holder's axis, then this pulls along that axis. TODO: latch handling (LC/SFP bail, SC housing).
-    ctx.move_l(ctx.plug_pose(f"approach_start_{end}", end), ctx.p.approach_speed / 3)
+    goal, here = ctx.plug_pose(f"approach_start_{end}", end), ctx.tcp()
+    way = [v / 1000.0 for v in ctx.robot.pickup_config[end]["pull_mm"]]
+    if not ctx.robot.s.mock and math.hypot(*way) > math.dist(goal[:3], here[:3]) + 0.001:
+        goal = [*(a + b for a, b in zip(here[:3], way)), *here[3:7]]    # approach_start_X is too close: as in the recordings
+    ctx.event(f"pull out {math.dist(goal[:3], here[:3]) * 1000:.0f} mm")
+    before = ctx.cell.gripper_state().get("width") or 0.0
+    ctx.move_l(goal, ctx.p.approach_speed / 3)
+    after = ctx.cell.gripper_state().get("width") or 0.0
+    if abs(after - before) > 0.002:
+        ctx.event(f"the plug slipped in the gripper while pulling ({before * 1000:.1f} -> {after * 1000:.1f} mm): "
+                  "fine as long as the port was taught with the same slip", "recovery")
 
 
 def step_transfer(ctx: SkillContext, end: str):
@@ -457,7 +491,8 @@ def step_insert(ctx: SkillContext, end: str):
         entry = ctx.plug_pose(f"entry_{end}", end)
         if math.dist(entry[:3], target[:3]) < 0.004:
             raise StepFailed(f"entry_{end} and port_{end} are less than 4 mm apart: teach them again", False)
-        ctx.move_l(approach)
+        with ctx.by_touch():
+            ctx.move_l(approach)
         ctx.runner.latched[end] = TapSearch(ctx, entry, target, perpendicular_axes(entry, target), ForceLimit).run()
         return
     off = perpendicular_offset(approach, target, ctx.spiral, ctx.p.spiral_step_mm)
@@ -618,7 +653,9 @@ class SkillRunner:
         item["state"] = "active"
         self.robot.tries.step(step)
         ctx = SkillContext(self.robot, self)
+        ctx.step, ctx.end = step, end
         if step in ("grasp", "transfer", "align"):  # these start in free air; extract and verify may not
+            self.robot._rezero_if_moved_and_free()   # jogged or hand-guided since the last zero: the estimate's offset moved
             self.robot.guard.tare_if_free()
         for attempt in range(1, max_att + 1):
             ctx.attempt = item["attempt"] = attempt

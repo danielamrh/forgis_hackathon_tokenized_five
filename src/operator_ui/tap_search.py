@@ -37,6 +37,7 @@ class TapParams:
     step_mm: float = 1.0         # push this far between two measurements
     false_entry_mm: float = 4.0  # resistance this early: the plug never was in the opening
     seated_mm: float = 2.0       # resistance this close to the taught end: that IS the end
+    slipped_mm: float = 4.0      # the same when wiggling did not help: the plug sits a few mm lower in the grip than taught
     wiggle_mm: float = 1.0
     max_wiggles: int = 3
     settle_s: float = 0.25       # wait after a stop, then average the force
@@ -92,7 +93,7 @@ class TapSearch:
         """False when the force guard stopped the arm on the way."""
         guard = self.ctx.robot.guard
         for again in (True, False):
-            guard.begin("insert move", new_path=False)     # may start under load: allowed to back out
+            guard.begin("carry" if self.tips else "insert move", new_path=False)     # may start under load: allowed to back out
             try:
                 self.ctx.move_l(pose, self.p.speed)
                 return True
@@ -147,7 +148,13 @@ class TapSearch:
                 self.zero = self.measure()
                 guard.touch, guard.touch_limit = self.touch, self.limit("move")
             self.search()
-            return self.tug() if self.tips else None
+            if not self.tips:
+                return None
+            latched = self.tug()
+            if not latched and pads(self.pushed) < self.p.tug_n:
+                raise self.ForceLimit("went all the way down without touching anything: the plug is BESIDE the port. "
+                                      "Teach the port again", recoverable=False)
+            return latched
         finally:
             guard.touch = None
 
@@ -193,6 +200,10 @@ class TapSearch:
                 self.ctx.event(f"{c:.0f} N after {nxt - start_mm:.0f} mm: no real entry → tap {nxt - 1:.0f} mm deeper",
                                "recovery")
                 return False
+            if wiggles >= p.max_wiggles and end - nxt <= p.slipped_mm:
+                self.ctx.event(f"goes no further than {nxt:.0f} of {end:.0f} mm ({c:.0f} N), wiggling does not help: taken as the end",
+                               "recovery")
+                return True
             if wiggles >= p.max_wiggles:
                 raise self.ForceLimit(f"stuck at {nxt:.0f} of {end:.0f} mm after {wiggles} wiggles ({c:.0f} N)")
             wiggles += 1

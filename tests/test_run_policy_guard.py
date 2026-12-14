@@ -234,4 +234,4 @@ def test_pull_in_a_line():
     at = arm.state()["tcp_pose"]
     assert rp.pull_in_a_line(arm, arm, rp.pickup_of(SFP)["pull_mm"], 60) == rp.PULLED
     (pose, speed), = moves
-    assert 1000 * (np.array(pose[:3]) - at[:3]) == pytest.approx([7, 23, 18]) and pose[3:] == at[3:] and speed == rp.PULL_SPEED
+    assert 1000 * (np.array(pose[:3]) - at[:3]) == pytest.approx([9, 31, 24]) and pose[3:] == at[3:] and speed == rp.PULL_SPEED

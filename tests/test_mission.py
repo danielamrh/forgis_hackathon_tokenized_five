@@ -109,3 +109,65 @@ def test_missing_poses_and_a_second_start_are_refused(env):
     decide(c, "abort")
     wait(lambda: not mission(c)["running"])
     assert mission(c)["result"] == "aborted"
+
+
+def test_estimate_jumps_do_not_stop_the_pick_up_but_a_touch_does(env):
+    """13 Dec on the real arm: 32 to 82 N in free air at the start of the grasp, nothing touched."""
+    c, cell, app = env
+    seeded(c, cell)
+    real = cell.state
+
+    def state():
+        st = real()
+        if cell.moving:
+            st["extras"]["estimated_tcp_wrench_0"] += 90.0
+        return st
+    cell.state = state
+    start(c, ["B"], step_mode=True)
+    settled(c)
+    decide(c, "continue")
+    assert states(settled(c))["PULL_B"] == "done", mission(c)
+    pads = cell.fingertip_wrench
+    cell.fingertip_wrench = lambda: tuple([w[0] + (20 if cell.moving and cell.tcp_pose[2] > 0.2 else 0), *w[1:]] for w in pads())
+    decide(c, "continue")
+    m = settled(c)
+    assert states(m)["CARRY_B"] == "failed" and "force limit" in m["waiting"]
+
+
+def test_motors_off_waits_for_a_person_instead_of_ending(env):
+    c, cell, _ = env
+    seeded(c, cell)
+    start(c, ["B"], step_mode=True)
+    settled(c)
+    cell.enable(False)
+    time.sleep(0.4)
+    decide(c, "continue")
+    m = settled(c)
+    assert m["running"] and "Motors are off" in m["waiting"]
+    cell.enable(True)
+    time.sleep(0.4)
+    decide(c, "retry")
+    assert states(settled(c))["PULL_B"] == "done"
+
+
+def test_the_terminal_command_runs_the_same_steps(env, capsys):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import mission as terminal
+    c, cell, app = env
+    seeded(c, cell)
+    assert terminal.run(app.state.robot, "B", "", ask=lambda _: "go", pressed=lambda: False)
+    out = capsys.readouterr().out
+    assert "latched" in out and "Let go at port B" in out and "FAILED" not in out
+    assert not terminal.run(app.state.robot, "B", "GO", ask=lambda _: "no", pressed=lambda: False)
+
+
+def test_the_terminal_command_runs_both_cables_after_one_question(env, capsys):
+    import mission as terminal
+    c, cell, app = env
+    seeded(c, cell)
+    asked = []
+    assert terminal.run(app.state.robot, "AB", "", ask=lambda q: asked.append(q) or "go", pressed=lambda: False, through=True)
+    assert len(asked) == 2                          # at the start, and for end A: no tug test without entry_A
+    assert capsys.readouterr().out.count("   done") == 10

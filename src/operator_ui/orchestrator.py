@@ -89,7 +89,7 @@ class Mission:
         plan = [(st["end"], skill) for skill in SKILLS[st["kind"]]]
         try:
             job = robot.run_steps(who, st["title"], plan)
-        except RuntimeError as e:  # Refused: busy, motors off, ...
+        except Exception as e:  # noqa: BLE001  (Refused: busy, motors off, ...: say it, and Retry when it is solved)
             return str(e)
         late, end = "", time.time() + TIMEOUT_S[st["kind"]]
         while not job["over"].wait(0.05):
