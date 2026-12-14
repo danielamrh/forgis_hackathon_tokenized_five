@@ -132,6 +132,16 @@ class FakeCell:
             raise CellError(f"mock image needs opencv-python + numpy: {e}")
         img = np.full((480, 640, 3), (60, 60, 60) if camera == "cam1" else (70, 55, 40), np.uint8)
         x, y, z = self.tcp_pose[:3]
+        if camera == "cam2":   # overhead: a dark board with two textured ports at the seeded port poses (400,-100) / (400,0) mm
+            px = lambda bx, by: (int(320 + bx * 400), int(240 - by * 400))
+            cv2.rectangle(img, px(0.33, 0.06), px(0.47, -0.16), (35, 35, 35), -1)
+            a = px(0.40, -0.10)        # Port A: green card with three slots
+            cv2.rectangle(img, (a[0] - 14, a[1] - 9), (a[0] + 14, a[1] + 9), (40, 150, 40), -1)
+            for k in (-8, 0, 8):
+                cv2.rectangle(img, (a[0] + k - 2, a[1] - 6), (a[0] + k + 2, a[1] + 6), (230, 230, 230), -1)
+            b = px(0.40, 0.0)          # Port B: blue square with a white ring
+            cv2.rectangle(img, (b[0] - 11, b[1] - 11), (b[0] + 11, b[1] + 11), (200, 120, 30), -1)
+            cv2.circle(img, b, 6, (240, 240, 240), 2)
         cx, cy = int(320 + x * 400), int(240 - y * 400)
         cv2.circle(img, (cx % 640, cy % 480), 18, (0, 200, 255), -1)
         cv2.putText(img, f"MOCK {camera}", (12, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)

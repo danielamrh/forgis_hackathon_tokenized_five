@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 import json
+import time
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Query, WebSocket, WebSocketDisconnect
@@ -63,6 +64,15 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         try:
             res = fn(name)
             return {"ok": True, "result": res}
+        except Refused as e:
+            return err(409, str(e))
+
+    def local_action(body: dict, fn):
+        """Changes only this UI's own files: driver only when someone can drive; in monitor mode anyone."""
+        if not settings.read_only:
+            return driver_action(body, fn)
+        try:
+            return {"ok": True, "result": fn(who(body)[1])}
         except Refused as e:
             return err(409, str(e))
 
@@ -228,6 +238,36 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
         except Refused as e:
             return err(409, str(e))
 
+    @app.post("/api/force/pplimits")
+    def force_pp_limits(body: dict = Body(...)):
+        return driver_action(body, lambda n: robot.set_pp_limits(n, body.get("push"), body.get("pull")))
+
+    @app.get("/api/force/history")
+    def force_history(since: float = 0.0, rec: str = ""):
+        h = robot.history
+        rows = h.load(rec) if rec else h.since(since)
+        return {"ok": True, "rows": rows, "recordings": h.recordings(), "recording": h.rec_status()}
+
+    @app.get("/api/force/history.csv")
+    def force_history_csv(rec: str):
+        p = robot.history.path(rec)
+        if not p:
+            return err(404, "No such recording.")
+        return FileResponse(p, media_type="text/csv", filename=p.name)
+
+    # recordings change only this UI's own files: like the vision setup (driver, or anyone in monitor mode)
+    @app.post("/api/force/rec/start")
+    def force_rec_start(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.history_start(n))
+
+    @app.post("/api/force/rec/stop")
+    def force_rec_stop(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.history_stop(n))
+
+    @app.post("/api/force/rec/delete")
+    def force_rec_delete(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.history_delete(n, str(body.get("id", ""))))
+
     @app.post("/api/force/limit")
     def force_limit(body: dict = Body(...)):
         try:
@@ -328,6 +368,23 @@ def create_app(settings: Settings | None = None, cell=None) -> FastAPI:
             return {"ok": True, "result": robot.snapshot(name, str(body.get("cam")))}
         except Refused as e:
             return err(409, str(e))
+
+    # ---------------------------------------------------------------- port vision (sends nothing to the robot)
+    @app.post("/api/vision/teach")
+    def vision_teach(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.vision_teach(n, str(body.get("name", "")), body.get("u"), body.get("v")))
+
+    @app.post("/api/vision/forget")
+    def vision_forget(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.vision_delete(n, str(body.get("name", ""))))
+
+    @app.post("/api/vision/point")
+    def vision_point(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.vision_add_point(n, body.get("u"), body.get("v")))
+
+    @app.post("/api/vision/clear")
+    def vision_clear(body: dict = Body(...)):
+        return local_action(body, lambda n: robot.vision_clear(n))
 
     # ---------------------------------------------------------------- mock only
     @app.post("/api/mock/inject")

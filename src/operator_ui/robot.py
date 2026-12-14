@@ -23,7 +23,7 @@ from datetime import datetime
 
 from cell_api import CellError
 
-from .config import LOG_DIR, SNAP_DIR, Settings, fingertip_file, poses_file, tries_file
+from .config import LOG_DIR, SNAP_DIR, Settings, fingertip_file, poses_file, tries_file, vision_dir
 from .fingertip import FingertipFT, FoxgloveSource, MockSource
 from .force_guard import MAX_LIMIT_N, MIN_LIMIT_N, ForceGuard
 from . import model_pick
@@ -136,7 +136,9 @@ class RobotService:
         self.poses = PoseStore(poses_file(settings.mock))
         self.tries = TryLog(tries_file(settings.mock))
         self._busy_label_override: str | None = None   # the skill runner shows its current step here
-        self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip)
+        # measured push/pull (fingertips, set up below) gets its own two stop limits in the same guard
+        self.guard = ForceGuard(self.lim.force_stop_n, cell.state, self.force_vector, cell.stop, self._on_force_trip,
+                                measured=self._measured_push_pull, pp_limits=self.lim)
         self.skills = SkillRunner(self)
         self.mission = Mission(self)
         self.pickup_config = model_pick.load_config()
@@ -150,9 +152,17 @@ class RobotService:
                 self.fingertip.attach(MockSource(cell, self.fingertip.on_sample))
             elif not settings.mock and settings.address:
                 self.fingertip.attach(FoxgloveSource(settings.address, settings.foxglove_port, self.fingertip.on_sample))
+        # port recognition from the overhead camera (display + Remote target only; moves nothing)
+        self.vision = None
+        if "cam2" in settings.cameras:
+            from .vision import PortVision
+            self.vision = PortVision(vision_dir(settings.mock), lambda: self.camera_jpg("cam2"), self.poses.get)
         self._rec: dict = {}
         self._jog: dict = {}
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        from .force_history import ForceHistory
+        # live 1 row/s + events; recordings (Start/Stop) in data/logs/force/ (mock: data/logs/mock/force/, never mixed)
+        self.history = ForceHistory((LOG_DIR / "mock" if settings.mock else LOG_DIR) / "force", self._history_sample)
         self._log_path = LOG_DIR / f"actions_{datetime.now():%Y%m%d}.csv"
         threading.Thread(target=self._poll_state, name="state", daemon=True).start()
         for cam in settings.cameras:  # one thread per camera: a slow one (cam2, 1920x1200) must not slow the others
@@ -161,21 +171,23 @@ class RobotService:
     # ------------------------------------------------------------------ polling
     def _poll_state(self):
         period = 1.0 / self.s.state_hz
-        n = 0
+        last_grip = last_slow = 0.0
         while self._running:
             t0 = time.time()
             try:
                 if not self.capabilities:
                     self.capabilities = self.cell.capabilities()
                 st = self.cell.state()
-                if n % 2 == 0:
+                if t0 - last_grip >= 0.2:            # gripper 5 Hz
+                    last_grip = t0
                     self._gripper = self.cell.gripper_state()
                     g = self._gripper
                     # open (> 50 mm) and empty: the pads touch nothing, so their Fz is the sensor offset
                     if isinstance(g.get("width"), (int, float)) and g["width"] > 0.05 and not g.get("grip_detected"):
                         self.fingertip.update_grip_zero()
                         self.grips.clear()   # nothing in the gripper any more
-                if n % 10 == 0:
+                if t0 - last_slow >= 1.0:            # slow things 1 Hz
+                    last_slow = t0
                     self._poll_slow()
                 self._state = st
                 self._last_rx = time.time()
@@ -192,7 +204,6 @@ class RobotService:
                 self._connected = False
                 self._conn_error = plain_error(e)
                 time.sleep(1.0)
-            n += 1
             time.sleep(max(0.0, period - (time.time() - t0)))
 
     def _poll_slow(self):
@@ -320,6 +331,7 @@ class RobotService:
                             "age_s": round(time.time() - v["t"], 1) if v["t"] else None}
                         for c, v in self._cams.items()},
             "camera_labels": self.s.camera_labels,
+            "vision": self.vision.status() if self.vision else None,
             "last_error": self.last_error,
             "last_result": self.last_result,
             "actions": list(self.actions)[-12:],
@@ -332,6 +344,41 @@ class RobotService:
                 "task": r.get("task"), "seconds": r.get("seconds"), "last": r.get("last"),
                 "free_gb": r.get("free_gb"), "upload_queue": u.get("queue"), "upload_error": u.get("error")}
 
+    # ------------------------------------------------------------------ port vision (sends nothing to the robot)
+    def _need_vision(self):
+        if not self.vision:
+            raise Refused("No overhead camera (cam2) on this cell.")
+        return self.vision
+
+    def vision_teach(self, who: str, name: str, u, v) -> dict:
+        try:
+            res = self._need_vision().teach_port(name, float(u), float(v))
+        except (TypeError, ValueError) as e:
+            raise Refused(str(e) or "Give the pixel position.")
+        self.log(who, f"vision: teach {name}", f"score {res.get('score', 0):.2f}" if res else "taught")
+        return res
+
+    def vision_delete(self, who: str, name: str) -> bool:
+        ok = self._need_vision().delete_port(name)
+        self.log(who, f"vision: forget {name}", "ok" if ok else "not taught")
+        return ok
+
+    def vision_add_point(self, who: str, u, v) -> dict:
+        if not self._connected or self.is_stale():
+            raise Refused("No fresh robot data: the tool position is needed for this point.")
+        if self.busy or self._state.get("moving"):
+            raise Refused("Wait until the arm stands still, then click the tool tip.")
+        try:
+            res = self._need_vision().add_point(float(u), float(v), self._state.get("tcp_pose"))
+        except (TypeError, ValueError) as e:
+            raise Refused(str(e) or "Give the pixel position.")
+        self.log(who, "vision: calibration point", f"{res['n']} points" + (f", fit {res['rms_mm']} mm" if res["ok"] else ""))
+        return res
+
+    def vision_clear(self, who: str) -> None:
+        self._need_vision().clear_points()
+        self.log(who, "vision: clear calibration", "ok")
+
     def camera_jpg(self, cam: str) -> bytes | None:
         c = self._cams.get(cam)
         return c["jpg"] if c else None
@@ -340,6 +387,9 @@ class RobotService:
     def log(self, who: str, action: str, result: str, details: str = "") -> None:
         row = {"time": datetime.now().strftime("%H:%M:%S"), "who": who, "action": action, "result": result}
         self.actions.append(row)
+        h = getattr(self, "history", None)
+        if h and action != "force recording" and (action.startswith("force") or "push/pull" in action or action == "zero force"):
+            h.event(f"{action}: {result}" + (f" ({who})" if who not in ("system", "force guard") else ""))
         new = not self._log_path.exists()
         with self._log_path.open("a", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
@@ -429,6 +479,66 @@ class RobotService:
         if trip:
             raise CellError(ForceGuard.text(trip))
         return res
+
+    # ------------------------------------------------------------------ measured push/pull limits + history
+    def _measured_push_pull(self) -> float | None:
+        ft = getattr(self, "fingertip", None)
+        return ft.push_pull() if ft is not None and ft.available() else None
+
+    def _history_sample(self) -> dict:
+        ft, g = self.fingertip, self._gripper or {}
+        ok = ft.available()
+        pp, grip = (ft.push_pull(), ft.grip()) if ok else (None, None)
+        w = g.get("width")
+        pose = (self._state or {}).get("tcp_pose") or []
+        xyz = [round(v * 1000, 2) for v in pose[:3]] if len(pose) >= 3 else [None, None, None]
+        return {"push_pull_n": None if pp is None else round(pp, 2), "grip_n": None if grip is None else round(grip, 1),
+                "contact_n": None if self.guard.contact is None else round(self.guard.contact, 1),
+                "gripper_mm": round(w * 1000, 1) if isinstance(w, (int, float)) else None,
+                "x_mm": xyz[0], "y_mm": xyz[1], "z_mm": xyz[2],
+                "action": self.busy or ("teleop" if self.jog_on else "")}
+
+    def set_pp_limits(self, who: str, push, pull) -> dict:
+        from .force_guard import PP_MAX_N, PP_MIN_N
+        try:
+            push, pull = float(push), float(pull)
+        except (TypeError, ValueError):
+            raise Refused("Give both limits in N.")
+        for name, v in (("Push", push), ("Pull", pull)):
+            if not PP_MIN_N <= v <= PP_MAX_N:    # also refuses nan
+                raise Refused(f"{name} limit must be {PP_MIN_N:.0f} to {PP_MAX_N:.0f} N.")
+        if self._busy:
+            raise Refused(f"Robot is busy: {self.busy}. Change the limits when it has stopped.")
+        self.lim.push_stop_n, self.lim.pull_stop_n = round(push, 1), round(pull, 1)
+        self.lim.save()
+        self.log(who, "force limits push/pull", f"push {push:.0f} N, pull {pull:.0f} N")
+        return {"push": self.lim.push_stop_n, "pull": self.lim.pull_stop_n}
+
+    def history_start(self, who: str) -> dict:
+        try:
+            res = self.history.start()
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "force recording", f"started {res['id']}")
+        return res
+
+    def history_stop(self, who: str) -> dict:
+        try:
+            res = self.history.stop()
+        except ValueError as e:
+            raise Refused(str(e))
+        self.log(who, "force recording", f"stopped {res['id']}: {res['rows']} rows, {res['seconds']} s")
+        return res
+
+    def history_delete(self, who: str, rid: str) -> bool:
+        try:
+            ok = self.history.delete(rid)
+        except ValueError as e:
+            raise Refused(str(e))
+        if not ok:
+            raise Refused("No such recording.")
+        self.log(who, "force recording", f"deleted {rid}")
+        return ok
 
     def zero_force(self, who: str) -> None:
         """Current force = zero. Sends nothing to the robot, so it also works in monitor mode."""
@@ -863,5 +973,8 @@ class RobotService:
                 pass
         self._running = False
         self.guard.shutdown()
+        self.history.shutdown()
+        if self.vision:
+            self.vision.shutdown()
         self.fingertip.shutdown()
         self._worker.shutdown(wait=False, cancel_futures=True)

@@ -4,10 +4,12 @@
   "default_lin_speed": 0.02,
   "max_jog_mm": 10.0,
   "max_jog_deg": 5.0,
-  "z_min": null,
+  "z_min": 0.0010726134777069092,
   "stale_s": 0.5,
   "max_remote_mm": 100.0,
   "max_remote_deg": 30.0,
+  "push_stop_n": 15.0,
+  "pull_stop_n": 16.0,
   "force_stop_n": {
     "default": 30.0,
     "grasp": 120.0,

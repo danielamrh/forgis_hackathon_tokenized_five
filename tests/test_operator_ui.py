@@ -18,6 +18,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("src.operator_ui.robot.SNAP_DIR", tmp_path / "snaps")
     monkeypatch.setattr("src.operator_ui.robot.poses_file", lambda mock: tmp_path / ("poses_mock.yaml" if mock else "poses.yaml"))
     monkeypatch.setattr("src.operator_ui.robot.tries_file", lambda mock: tmp_path / ("tries_mock.csv" if mock else "tries.csv"))
+    monkeypatch.setattr("src.operator_ui.robot.vision_dir", lambda mock: tmp_path / ("vision_mock" if mock else "vision"))
     cell = FakeCell()
     s = Settings(mock=True, limits=Limits())
     app = create_app(s, cell)

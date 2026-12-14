@@ -23,6 +23,11 @@ def fingertip_file(mock: bool) -> Path:
     return REPO / "configs" / ("fingertip_mock.json" if mock else "fingertip.json")
 
 
+def vision_dir(mock: bool) -> Path:
+    # port templates + camera calibration of THIS cell (data/ is gitignored); mock in its own folder
+    return REPO / "data" / ("vision_mock" if mock else "vision")
+
+
 def tries_file(mock: bool) -> Path:
     return REPO / "data" / ("tries_mock.csv" if mock else "tries.csv")
 
@@ -58,6 +63,10 @@ class Limits:
     max_remote_deg: float = 30.0      # Remote tab: largest orientation change, one "Go"
     # Contact force (N, above the free-air zero) that stops the arm, per step. START VALUES: tune on the robot.
     # "default" = jog and gripper, "transfer" also covers "go to pose". See force_guard.py.
+    # MEASURED push / pull at the RG2-FT fingertips (N) that stops the arm during every UI motion (force_guard.py).
+    # Editable on the push/pull bar. The motor-current limits above stay as the backup.
+    push_stop_n: float = 15.0
+    pull_stop_n: float = 40.0
     force_stop_n: dict = field(default_factory=lambda: {
         "default": 30.0, "grasp": 30.0, "extract": 40.0, "transfer": 40.0, "align": 30.0, "insert": 15.0,
         "verify": 40.0,
@@ -96,7 +105,7 @@ class Settings:
     token: str = ""
     cameras: list[str] = field(default_factory=lambda: ["cam1", "cam2"])
     camera_labels: dict[str, str] = field(default_factory=lambda: {"cam1": "Wrist (cam1)", "cam2": "Overhead (cam2)"})
-    state_hz: float = 10.0
+    state_hz: float = 30.0       # robot state poll (force history rows come at this rate)
     camera_fps: float = 3.0
     limits: Limits = field(default_factory=Limits.load)
 

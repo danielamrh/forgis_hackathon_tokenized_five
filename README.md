@@ -45,7 +45,7 @@ SFP insertion force (up to 40 N) is at the RG2-FT grip limit (3–40 N). If End 
 
 ## Operator UI
 
-Local web UI to start, stop and monitor the cell. Tabs: **Cell** (status, cameras, jog, gripper, force plot), **Teach** (freedrive, save poses, go to pose), **Skills** (run steps or a full run, live state machine with recoveries), **Record** (teleop + demo recording), **Log** (tries, counters), **Remote 3D** (live 3D twin of the arm: drag a target, check it, then Go).
+Local web UI to start, stop and monitor the cell. Tabs: **Cell** (status, a viewport with Cameras / Wrist / Overhead / 3D twin, jog, gripper, force plot and history), **Teach** (freedrive, save poses, go to pose), **Skills** (run steps or a full run, live state machine with recoveries), **Record** (teleop + demo recording), **Log** (tries, counters).
 
 ```bash
 pip install -r requirements.txt
@@ -57,6 +57,19 @@ python -m src.operator_ui            # real robot, full control: needs CELL_ADDR
 Open http://localhost:8000. **STOP = big red button or Space.** The first browser tab that clicks *Take control* is the driver; every other tab or laptop is view-only (STOP still works for everyone). `--lan` lets teammates open it from their laptops.
 
 **Force limit:** while the UI moves the arm, it stops the arm when the contact force (estimate from motor currents, relative to a zero in free air) goes over the limit of the current step, for example when the cable is stuck. Green = OK, yellow = above 70 %, red = over the limit. Insert jams back off and retry; in other steps the arm backs off and a person must check. Limits are in `configs/limits.json` (`force_stop_n`) or on the Cell tab: **start values, tune them on the robot**. Teleop, `--monitor` and other programs are displayed but not stopped. To show it without the robot: `--mock`, *Seed demo poses + ports*, start a run, press *Cable stuck*.
+
+**The whole task:** *Skills → Mission* in the UI, or without the browser (close the UI first, only one program may move the arm):
+
+```bash
+python scripts/mission.py --end AB --all --mock   # simulated arm
+python scripts/mission.py --end AB --all          # real robot: cable A to port A, then cable B to port B
+python scripts/mission.py --end A --model         # the trained policy grips instead of the taught pose (needs scripts/serve.sh running)
+python scripts/line_up_port.py --end A --write    # after teaching port_A again: puts the poses above it straight (default: end B)
+```
+
+Status 13 Dec on the real arm: gripping, pulling and carrying worked for both ends. The insertion is not confirmed yet (the tug test felt no latch), and the full A + B run has not finished in one go. The poses in `configs/poses.yaml` are for cell C-06 as the board stood then: teach them again after anything moved.
+
+The push / pull limits set in the UI stop manual moves. The skill steps have their own fingertip limits (`fingertip ...`, defaults in `src/operator_ui/config.py`).
 
 Safety built in: speed capped at 50 mm/s, jog steps ≤ 10 mm / 5°, an optional Z floor (the cell has no workspace box), one motion at a time, "person at e-stop?" before the first motion, every action logged to `data/logs/`. UX plan: [docs/ui/UX_PLAN.md](docs/ui/UX_PLAN.md). Tests: `python -m pytest tests -q`.
 

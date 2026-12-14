@@ -161,3 +161,90 @@ def test_the_fingertip_limit_stops_the_arm_and_lets_it_back_out():
     tip[0] = 999.0                                          # sensors silent from the start: never allowed to move on
     g.begin("default"); g.sample({}); g.sample({})
     assert len(stops) == 3
+
+
+# ---------------------------------------------------------------- measured push / pull limits (fingertips)
+def test_measured_pull_limit_stops_a_jog_before_the_estimate_does(env):
+    c, cell, _ = env
+    cell.snag_n_per_mm = 3.0
+    ready(c)
+    wait(lambda: status(c)["fingertip"]["available"])
+    c.post("/api/fingertip/zero", json={"client": "A"})
+    r = c.post("/api/force/pplimits", json={"client": "A", "push": 10, "pull": 10})
+    assert r.status_code == 200 and r.json()["result"] == {"push": 10.0, "pull": 10.0}
+    cell.inject("cable_stuck")
+    c.post("/api/jog", json={"client": "A", "axis": "x", "step": 10, "speed": 0.01})
+    wait(lambda: status(c)["last_error"])
+    s = status(c)
+    t = s["force_guard"]["last_trip"]
+    assert t["kind"] in ("push", "pull") and t["limit_n"] == 10.0, t        # the measured limit, not the 30 N estimate
+    assert "measured" in s["last_error"]["text"]
+    assert 10 <= t["contact_n"] < 25
+
+
+def test_pp_limits_are_checked_saved_and_driver_only(env):
+    c, cell, _ = env
+    assert c.post("/api/force/pplimits", json={"client": "B", "push": 20, "pull": 30}).status_code == 403
+    ready(c)
+    for bad in ({"push": 2, "pull": 30}, {"push": 20, "pull": 80}, {"push": "x", "pull": 30}):
+        assert c.post("/api/force/pplimits", json={"client": "A", **bad}).status_code == 409, bad
+    assert c.post("/api/force/pplimits", json={"client": "A", "push": 12, "pull": 33}).status_code == 200
+    g = status(c)["force_guard"]
+    assert g["pp_limits"] == {"push": 12.0, "pull": 33.0}
+    import json
+    saved = json.loads((c.tmp / "limits.json").read_text())
+    assert saved["push_stop_n"] == 12.0 and saved["pull_stop_n"] == 33.0
+
+
+def test_force_history_live_rows_and_recordings(env):
+    c, cell, _ = env
+    ready(c)
+    time.sleep(2.3)
+    r = c.get("/api/force/history?since=0").json()
+    assert len(r["rows"]) >= 40 and r["recording"] is None and r["recordings"] == []    # ~30 rows/s, live only
+    assert {"time", "push_pull_n", "grip_n", "contact_n", "gripper_mm", "x_mm", "y_mm", "z_mm", "action", "event"} <= set(r["rows"][0])
+    assert any(x["x_mm"] is not None for x in r["rows"])                                      # tool position is in it
+    assert "." in r["rows"][-1]["time"]                                                       # ms in the time
+    assert c.post("/api/force/rec/start", json={"client": "B"}).status_code == 403          # driver only
+    rid = c.post("/api/force/rec/start", json={"client": "A"}).json()["result"]["id"]
+    assert c.post("/api/force/rec/start", json={"client": "A"}).status_code == 409          # already recording
+    time.sleep(1.2)
+    c.post("/api/force/pplimits", json={"client": "A", "push": 14, "pull": 35})
+    time.sleep(1.2)
+    assert c.post("/api/force/rec/delete", json={"client": "A", "id": rid}).status_code == 409   # stop first
+    res = c.post("/api/force/rec/stop", json={"client": "A"}).json()["result"]
+    assert res["id"] == rid and res["rows"] >= 40
+    lst = c.get("/api/force/history").json()["recordings"]
+    assert [x["id"] for x in lst] == [rid] and not lst[0]["active"]
+    rows = c.get(f"/api/force/history?rec={rid}").json()["rows"]
+    events = [x["event"] for x in rows if x["event"]]
+    assert events[0] == "recording started" and events[-1] == "recording stopped"
+    assert any("push 14 N" in e for e in events)                                             # the change is in it
+    assert c.get(f"/api/force/history.csv?rec={rid}").status_code == 200
+    assert c.get("/api/force/history.csv?rec=../../x").status_code == 404                    # no path tricks
+    assert c.post("/api/force/rec/delete", json={"client": "A", "id": rid}).status_code == 200
+    assert c.get("/api/force/history").json()["recordings"] == []
+    assert c.post("/api/force/rec/delete", json={"client": "A", "id": "../limits"}).status_code == 409
+
+
+def test_a_skill_step_uses_its_own_fingertip_limit_not_the_jog_limit():
+    """Pulling a plug out needs more than the 16 N a jog may pull; everything else keeps the limits set in the UI."""
+    import time
+    from types import SimpleNamespace
+    from src.operator_ui.force_guard import ForceGuard
+
+    def pulled(touch):
+        stops = []
+        g = ForceGuard({"default": 30.0}, lambda: {}, lambda st: [0.0, 0.0, 0.0], lambda: stops.append(1), lambda t: None,
+                       measured=lambda: 0.0, pp_limits=SimpleNamespace(push_stop_n=15.0, pull_stop_n=16.0))
+        g.shutdown()
+        g.touch, g.touch_limit = touch, 40.0
+        g.begin("default")
+        g._measured = lambda: -25.0
+        for _ in range(6):
+            g.sample({})
+            time.sleep(0.03)
+        return stops, g.take_trip()
+    assert pulled(lambda: 25.0) == ([], None)
+    stops, trip = pulled(None)
+    assert stops and trip["kind"] == "pull" and trip["limit_n"] == 16.0
