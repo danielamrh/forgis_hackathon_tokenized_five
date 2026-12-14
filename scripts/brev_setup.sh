@@ -21,6 +21,8 @@ export GIT_LFS_SKIP_SMUDGE=1
 cd "$GR00T"
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch origin
 git checkout --quiet "$COMMIT"
+# uv reads this small file even on machines that never install it
+git lfs pull --include "scripts/deployment/dgpu/wheels/*"
 uv sync --python 3.12
 
 uv run python -c "import torch; assert torch.cuda.is_available(), 'no GPU seen by torch'; print(torch.cuda.get_device_name())"
